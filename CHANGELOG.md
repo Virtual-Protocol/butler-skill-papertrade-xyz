@@ -1,5 +1,97 @@
 # Changelog
 
+## 2.0.0
+
+The skill now follows the venue-skill architecture Ondo Perps, Outcome and Aster use (the dapp
+integration SOP): real scripts, the session key in Butler's vault, a card for every action, duties
+on their own wallets, the Platforms tab and teardown.
+
+- **Scripts, not a helper extracted from markdown.** `scripts/papertrade.py` (with
+  `papertrade_sign.py`) replaces the script `references/helper.md` carried and `SKILL.md` step 1
+  extracted to `/tmp` every turn. `--owner` is optional: the helper reads the wallet in play from
+  `bevo-wallet signer`. Every answer is one JSON object with `"ok"`; a refusal is
+  `{"ok": false, "error": {...}}` on stdout as well as its `error:` line, exit 1, so a duty's
+  `bevo.run` reads both.
+- **The session key lives in Butler's vault** (`papertrade.<wallet>`, through
+  `scripts/vault.mjs`), one per wallet, never in a file. A key 1.x kept in
+  `~/.papertrade/session-key.json` is copied into the vault the first time a chat reads the
+  account, so a registered key keeps working with no new card. The old file is left in place:
+  farms filed under 1.x run their own copy of the old helper, which signs from it. `key-new`,
+  `register-typed-data`, `register-body` and `duty-helper` are gone; `setup` makes the key when
+  there is none and files the registration card.
+- **A card for every action, and the helper sends.** `open` and `close` file the skill's own
+  approval card (`papertrade.xyz asks: Open BTC long · $20.00 margin at 100x`, in the owner's
+  language: en, ko, zh); `setup`, `withdraw`, `stake`, `unstake` and `claim` file Papertrade's own
+  typed data. `confirm` checks the signature over exactly what the card showed, then sends the
+  intent itself: no more `curl` from the model and no `bodyFile`. The signed request is kept with
+  the card before it goes out, so a `confirm` run again after an unclear answer sends the same
+  request and never signs a second trade. `intent --key` replaces `intents --intent` for "did it
+  land".
+- **Opens and closes wait for Papertrade.** `confirm` waits up to 30 seconds for an open to show in
+  the account (`landed`, `position`) or a close to leave it.
+- **Duties trade from their own wallet.** In a duty whose wallet signs by itself every card is
+  signed at once. `ready --need --key` is a duty's setup, one step a run: one bridge of the funding
+  card's USDC to the wallet's Papertrade deposit address, the wait for the credit, then the wallet
+  registers its own session key (and registers it again before it expires). Its send keys carry
+  the wallet, so two duties never share one. The deposit is always an owner card, the second after
+  the funding card (measured: "this delivers to <deposit address>, not your wallet"): Butler signs no
+  Hyperliquid transfer a skill asks for, so it cannot be a hands-free send from the duty wallet.
+- **Deleting a duty brings the money home.** `venue.py withdraw` sends the cash to the duty wallet's
+  own Hyperliquid account, and Butler's sweep of the freed wallet moves it to the owner's wallet with
+  no card (measured: about 20 seconds after the delete).
+- **The Platforms tab.** `scripts/portfolio.py` (`metadata.butler.portfolio`, icon
+  `assets/icon.png`) reads a wallet's Papertrade account for Butler's sync: free USDC, positions at
+  Hyperliquid's mid, and USDC still waiting at the deposit address; `valueUsd` is the equity. It
+  reads the chain only: no key, no vault. After an open or close lands, a claim, a withdrawal, and
+  the first read that sees a deposit credited or a withdrawal settled, the helper refreshes the
+  owner's row at once (`bevo-platforms sync --venue --wallet`).
+- **Teardown.** `scripts/venue.py` (`metadata.butler.venue`, id `papertrade`) checks and empties a
+  duty wallet's account: `precheck` reads it with no credential; `withdraw --all` closes every
+  position with the session key, then the wallet withdraws the free USDC to its own Hyperliquid
+  account. Under Papertrade's 10 USDC minimum, PAPER, staked PAPER and unclaimed rewards are listed
+  as held, never blocking a delete.
+- **`withdraw --all`, to USDC's last unit.** `withdraw` takes exactly one of `--amount` and `--all`;
+  `--all` is everything free less any one-time activation fee, never rounded to the cent. `stake`
+  and `unstake` take `--all` in place of `--amount all`.
+- **Templates in this repo, listed in the skill** (`metadata.butler.templates`), at the skill's
+  version: `papertrade-farm` (supersedes `papertrade-farm@1`) now runs on its own wallet, sets
+  itself up with `ready`, and words every note in `recipe.json`; its settings take
+  `PAPERTRADE_SCRIPTS` in place of `PAPERTRADE_HELPER`, and an optional `DEPOSIT_USD`. New
+  `papertrade-trade`: one market, open now or at a price, close at a target, a stop (percent of
+  margin) or a time, up to N trades. The farm's own CHANGELOG folds into this one.
+- **PAPER staking works again.** Papertrade's app added a nested `exchangeNext:{...}` to its
+  contracts block, and 1.x looked for PAPER's addresses only up to the first `}`, so every staking
+  command answered "staking is unavailable". The helper now checks pinned addresses on-chain first
+  and reads the app only when they fail, past the nested block.
+  Its cache is `config-v2.json`, not 1.x's `config.json`: a 1.x farm still running rewrites that
+  one without staking, and an updated Butler would have kept reading it.
+- **Farms run on the main wallet.** PAPER cannot be moved between wallets (Papertrade's docs), so a
+  farm on a wallet of its own would strand its PAPER there for good. `farm-quote` answers
+  `farmWallet`: `main` when Butler signs for the main wallet by itself, and the farm is filed there
+  with no funding card (key and deposit from chat first); `own` otherwise, offered only with that
+  warning. Measured: a main-wallet farm ran 5 cycles hands-free and minted 100.5 PAPER into the main
+  wallet for $0.52.
+- **PAPER per cycle is Papertrade's own curve.** Since contract set 2 (2026-10-21) a loss with basis g
+  mints supply × (e^(c·g) − 1). `farm-quote` computes it from today's supply and the documented c
+  (10.58 PAPER per $1 on 2026-12-04, matching live mints exactly) instead of the owner's own past
+  losses, so it is never unknown and never from the old rule. A deficit in Papertrade's pool can
+  raise it up to 5×; the quote says so.
+- **A farm cycle's legs open together.** The farm sent its long and its short as two opens, each
+  waiting to land, so they opened about 37 seconds apart at different prices and the losing leg often
+  lost (and minted) far less than quoted. `open-pair` puts both on one card and posts them back to
+  back.
+- **The owner picks the farm's wallet, after hearing PAPER can't be transferred.** `farm-quote`
+  always gives `paperStays`, said word for word; the main wallet is the default where Butler signs
+  for it by itself, and a wallet of its own is theirs to choose (its PAPER then stays there).
+- **Butler offers to stake.** After a trade in chat, when the wallet's unstaked PAPER has reached
+  Papertrade's minimum stake (1,000 PAPER today), `confirm` adds `stakeable` and Butler asks whether to
+  stake it: one card on a yes. It asks at most once a day, unless the wallet has gained another
+  minimum's worth since. The farm, which runs with no one to ask, takes `AUTO_STAKE` and stakes after
+  each cycle once the minimum is reached.
+- `markets` gives each market's `markPrice`. `quote` warns when the side's open-interest room is
+  smaller than the position. Papertrade's minimum position is read from `markets` (it is $500
+  today), never written into the docs.
+
 ## 1.3.1
 
 - **The farm files from a template.** Found live: asked to start a farm, a Butler tried

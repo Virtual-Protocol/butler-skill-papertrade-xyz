@@ -1,0 +1,113 @@
+"""`scripts/venue.py`: a duty wallet's teardown against a fake Papertrade, with no network."""
+import contextlib
+import io
+import json
+import os
+import time
+import unittest
+
+import fakes
+from fakes import pt, s
+
+import venue  # noqa: E402
+
+DUTY_KEY = "c3" * 32
+DUTY = s.address_of(DUTY_KEY)
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = venue.main(list(argv))
+    return code, (json.loads(out.getvalue()) if out.getvalue().strip() else None), err.getvalue()
+
+
+class Venue(unittest.TestCase):
+    def setUp(self):
+        self.env = fakes.Env(butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))
+        self.net = self.env.net
+        os.environ["BEVO_SIGNER_ADDRESS"] = DUTY
+
+    def tearDown(self):
+        os.environ.pop("BEVO_SIGNER_ADDRESS", None)
+        self.env.close()
+
+    def test_precheck_lists_positions_and_free_cash(self):
+        self.net.balance = 37_500_000_000_000_000_000
+        self.net.positions[3] = (0, 1000000, 20 * fakes.WAD, 50, int(time.time()), False)
+        code, out, _ = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["venue"], "papertrade")
+        self.assertTrue(out["readable"])
+        self.assertEqual(out["freeUsd"], 37.5)
+        self.assertEqual(out["orders"], [])
+        self.assertEqual(out["positions"][0]["key"], "3")
+        self.assertTrue(out["positions"][0]["closable"])
+
+    def test_precheck_holds_dust_and_paper(self):
+        self.net.balance = 4 * fakes.WAD
+        self.net.paper["balance"] = 12_345 * fakes.WAD
+        out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
+        self.assertEqual(out["freeUsd"], 0)
+        keys = [h["key"] for h in out["held"]]
+        self.assertEqual(keys, ["dust", "paper"])
+        self.assertIn("12,345 PAPER", out["held"][1]["title"])
+
+    def test_precheck_unreadable_is_never_empty(self):
+        def down(url, body=None, headers=None, timeout=None):
+            raise pt.Refused("cannot reach rpc.hyperliquid.xyz")
+        pt._http = down
+        out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
+        self.assertFalse(out["readable"])
+
+    def test_precheck_solana_wallet_is_empty(self):
+        out = run("precheck", "--walletid", "w1", "--address", "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+                  "--json")[1]
+        self.assertTrue(out["readable"])
+        self.assertEqual(out["positions"], [])
+
+    def test_withdraw_all_closes_then_withdraws_to_the_wallet(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self.net.positions[4] = (1, 30000, 15 * fakes.WAD, 40, int(time.time()), True)
+        code, out, err = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out["mode"], "all")
+        self.assertEqual([m["key"] for m in out["moved"]], ["4"])
+        self.assertEqual(out["pending"][0]["key"], "cash")
+        self.assertEqual(out["pending"][0]["valueUsd"], 45.0)
+        actions = [b["action"] for b in self.net.posted]
+        self.assertEqual(actions, ["closePositions", "withdrawToCore"])
+        self.assertEqual(self.net.posted[-1]["signed"]["user"], DUTY)
+
+    def test_withdraw_cash_keeps_positions(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 20 * fakes.WAD
+        self.net.positions[5] = (0, 1000000, 10 * fakes.WAD, 100, int(time.time()), True)
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--cash", "--json")[1]
+        self.assertEqual(out["kept"][0]["reason"], "position_kept")
+        self.assertEqual(out["pending"][0]["key"], "cash")
+
+    def test_withdraw_under_the_minimum_is_kept(self):
+        self.net.balance = 6 * fakes.WAD
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
+        self.assertEqual(out["kept"], [{"key": "dust", "title": venue.DUST_TITLE, "valueUsd": 6.0,
+                                        "reason": "below_minimum"}])
+        self.assertEqual(self.net.posted, [])
+
+    def test_withdraw_refused_when_the_wallet_does_not_sign(self):
+        self.env.butler.auto = False
+        self.net.balance = 25 * fakes.WAD
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--cash", "--json")[1]
+        self.assertEqual(out["kept"][0]["reason"], "refused")
+        self.assertEqual(self.net.posted, [])
+
+    def test_withdraw_only_for_the_pinned_wallet(self):
+        os.environ["BEVO_SIGNER_ADDRESS"] = fakes.OWNER
+        code, out, err = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")
+        self.assertEqual(code, 1)
+        self.assertIn("pinned", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

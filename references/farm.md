@@ -28,12 +28,15 @@ limits beside it, and this turn's `availableUsd`, and ask them to fill it in:
 ```text
 Farm ticket — Papertrade (you have $<availableUsd>)
   Market             ___     BTC or ETH
-  Margin per leg     $___    at least $10, and margin x leverage at least $1,000;
-                             each cycle holds two legs (a long and a short)
+  Margin per leg     $___    at least minMarginUsd, and margin x leverage at least
+                             minPositionUsd (both from `markets`); each cycle holds
+                             two legs (a long and a short)
   Leverage           ___x    the losing leg is wiped out at about a (100 / leverage)% move
   Move per cycle     ±___%   both legs close once price moves this far, either way
   Budget             $___    the most the farm may lose; it runs until this is spent
                              or they say "stop farming"
+  Stake PAPER        yes/no  stake the minted PAPER automatically once it reaches
+                             Papertrade's minimum (AUTO_STAKE)
 ```
 
 Ask again for only the fields still blank, showing what they have filled.
@@ -56,15 +59,19 @@ Then quote it. It signs nothing, refuses settings that cannot work (and says whi
 to change), and works out the cycle:
 
 ```sh
-python3 /tmp/papertrade.py farm-quote --owner <OWNER> --market <MARKET> --margin <USD> --leverage <N> --move <PCT> --budget <USD>
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts/papertrade.py" farm-quote --market <MARKET> --margin <USD> --leverage <N> --move <PCT> --budget <USD>
 ```
 
 Quote only once every field has their value. A refusal is said as written, and the ticket
-shown again with that field marked for them to change. A refusal for funds is not a field
-to change: it already says the least to send, with the bridge fee on top. Offer that
-deposit (`SKILL.md` step 3, with `--target` set to the farm's need it names), and quote
-again once `availableUsd` has risen. Never offer the bare gap: the bridge keeps a little
-of it, and Papertrade credits nothing under 10 USDC.
+shown again with that field marked for them to change. `farmNeedsUsd` is what the farm needs
+available at Papertrade.
+
+**Which wallet: theirs to choose, after `paperStays`.** Always say `paperStays` word for word:
+PAPER can't be transferred, so it stays in the wallet the farm runs on. Then `farmWalletWhy`.
+`farmWallet: "main"`: offer their main wallet (the default) or a wallet of its own, and file it
+where they say. `"own"`: a farm on the main wallet would stop at its first open, because Butler
+cannot sign for it by itself, so only a wallet of its own can run it, and only if they still want
+it knowing its PAPER stays there.
 Otherwise say, from its fields only:
 
 > **{badCase}**
@@ -77,34 +84,40 @@ Otherwise say, from its fields only:
 > until that is spent or you say "stop farming", and stops by itself if BTC moves 1%
 > inside a minute. Each cycle holds {cycleHoldsUsd} while it runs. Start it?
 
-Say each of `warnings` after it, word for word. When `paperPerCycle` is null, say the
-summary as written and skip the PAPER figures. Their yes, after you said the bad case, is
+Say each of `warnings` after it, word for word, then `paperNote`. When `paperPerCycle` is null,
+say the summary as written and skip the PAPER figures. Their yes, after you said the bad case, is
 their yes to every leg the farm opens: a duty asks no one before it opens.
 
 ## Filing it
 
-1. The key must be `ready` (`SKILL.md` step 1); otherwise do step 2 first and file the
-   farm once it is.
-2. Get the path the duty runs:
+**On the main wallet** (their choice, and only when `farmWallet` is `"main"`):
 
-   ```sh
-   python3 /tmp/papertrade.py duty-helper --owner <OWNER>
-   ```
-
-3. Check again that no farm runs on that market. Then file it from the template
-   `papertrade-farm@1` (`duty_create` with `recipe`), **never with `code`**: the template
-   is the whole program and words its own status line. Send only:
-   - `recipe`: `papertrade-farm@1`;
+1. The key must be `ready` (`SKILL.md` step 1, `setup` if not), and `availableUsd` at least
+   `farmNeedsUsd`: deposit the gap first (`SKILL.md` step 3, `--target` set to `farmNeedsUsd`).
+2. Check again that no farm runs on that market. Then file it from the `papertrade-farm` template
+   as `recipe_search` gives it (`duty_create` with `recipe`), **never with `code`**: the template is
+   the whole program and words its own status line. Send only:
+   - `recipe`: the `papertrade-farm` ref `recipe_search` gave;
+   - **no wallet of its own** and no funding card, with `"autoExecute": true`;
    - a `timer` trigger every 60 seconds;
-   - `params`: `PAPERTRADE_HELPER` (the `helper` path), `MARKET`, `MARGIN_USD`,
-     `LEVERAGE`, `MOVE_PCT` and `BUDGET_USD`, as numbers, exactly as quoted (`STOP` is
-     only for stopping it);
+   - `params`: `PAPERTRADE_SCRIPTS` (what `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"`
+     prints), `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT` and `BUDGET_USD`, as numbers, exactly
+     as quoted, and `AUTO_STAKE` (`true` on their yes to staking; `STOP` is only for stopping it);
    - the title `Farm PAPER on {MARKET}, ${BUDGET_USD} budget`.
 
-   A refusal names the setting or field it wants: fix that one and send again. Never
-   switch to writing the code yourself.
-4. Tell them it is running, that each cycle lands in its thread with what it cost and
-   minted, and that "stop farming" ends it.
+   A refusal names the setting or field it wants: fix that one and send again. Never switch to
+   writing the code yourself.
+3. Tell them it is running with no cards, that each cycle lands in its thread with what it cost
+   and minted, that the PAPER lands in their main wallet, and that "stop farming" ends it. It trades
+   their own Papertrade account: deleting it closes nothing there.
+
+**On a wallet of its own** (their choice, or the only way when `farmWallet` is `"own"`): file it
+as above but with its own new wallet (`"wallet": "new"`) and a funding card (`fundUsdc`) of
+`farmNeedsUsd` plus 2 USDC (the bridge's fee and Papertrade's one-time 1 USDC to open the deposit
+address). Tell them the two cards they will see: the funding card, then the deposit card that moves
+the money into Papertrade (it delivers to Papertrade's deposit address, not their wallet: expected).
+After those the farm registers its own key and asks nothing more. Its PAPER stays in that wallet
+for good; deleting the duty brings the USDC home, never the PAPER.
 
 ## While it runs
 
@@ -116,13 +129,13 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
   waits until Papertrade has closed them (its status reads "Closing the farm's legs"),
   then ends with a summary in its thread. Tell the owner that; read `account` a few
   minutes later. A farm leg still open after 10 minutes: say its PnL and close it
-  (`SKILL.md` step 7).
+  (`SKILL.md` step 6).
 - **A change** ("make it ETH", "bigger"): stop it as above, show the ticket with the new
   values, quote it, and file a new farm once they agree.
 
 ## What the duty does
 
-Each minute it reads `account`, then:
+It sets itself up first (`references/duty.md`, Setup). Then each minute it reads `account`, then:
 
 - **Stops** (closing every farm leg first) when the price moved 1% or more since the
   last minute. With nothing open it also stops once its closed cycles have lost
@@ -143,9 +156,10 @@ Each minute it reads `account`, then:
 
 The template `papertrade-farm` is this program. It never touches a position it did not
 open. A refused close is sent again every minute, never given up on, with one note to the
-owner after five. A key that is not `ready` gets one note and no request until it is;
-`renew` still trades. After a request is accepted it waits two minutes before sending
+owner after five. A key due to `renew` still trades while the farm registers it again; an
+unusable one gets one note and no request until it is registered. After a request is accepted it waits two minutes before sending
 another for the same legs.
 
-Its settings: `PAPERTRADE_HELPER`, `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT`,
-`BUDGET_USD`, and `STOP`, which ends it after closing its legs.
+Its settings: `PAPERTRADE_SCRIPTS`, `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT`,
+`BUDGET_USD`, `DEPOSIT_USD`, `AUTO_STAKE` (stake the minted PAPER after each cycle once it reaches
+Papertrade's minimum), and `STOP`, which ends it after closing its legs.

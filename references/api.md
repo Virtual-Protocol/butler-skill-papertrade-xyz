@@ -1,8 +1,8 @@
 # Papertrade's request API
 
 Papertrade publishes no API. This is what its own app sends, measured against production
-on 2026-10-15. The helper builds every request; read this to understand an answer, not to
-build a request by hand.
+on 2026-10-15. The helper builds and sends every request; read this to understand an answer,
+never to build or send one by hand.
 
 Base: `https://exchange.papertrade.xyz`. No account, cookie or API key: the signature in
 each request is the only credential.
@@ -23,9 +23,10 @@ each request is the only credential.
 | `paperUnstake` | owner wallet | `Unstake`: `user`, `amount` (PAPER, 18 decimals), `nonce`, `deadline` |
 | `paperClaim` | owner wallet | `Claim`: `user`, `nonce`, `deadline` |
 
-Numbers travel as decimal strings, addresses in lowercase. `user` is always the owner's
-wallet, even when the session key signs. `deadline` is one hour ahead; `nonce` is never
-reused.
+Numbers travel as decimal strings, addresses in lowercase. `user` is always the wallet whose
+account it is, even when the session key signs. `deadline` is one hour ahead; `nonce` is never
+reused: the helper takes one past the session-key manager's `nonces(user)` and past the last
+one it handed out.
 
 The first four are signed under the Exchange's EIP-712 domain (name `String`, version
 `1`, chain 999). The three `paper` actions are signed under PaperStaking's own: name

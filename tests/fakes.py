@@ -288,13 +288,13 @@ class Env:
         self.syncs = []
         self.saved = {name: getattr(pt, name) for name in
                       ("HOME", "CONFIG_FILE", "LOCK_FILE", "NONCE_FILE", "PAPER_NONCE_FILE", "INTENTS_FILE",
-                       "FLOWS_FILE", "READY_FILE", "OLD_KEY_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
+                       "FLOWS_FILE", "READY_FILE", "STAKE_OFFERS_FILE", "OLD_KEY_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
                        "_vault", "refresh_platforms", "IN_DUTY", "ON_MAIN", "LAND_WAIT_S", "LAND_POLL_S")}
         home = self.tmp.name
         pt.HOME = home
         for name, file in (("CONFIG_FILE", "config-v2.json"), ("LOCK_FILE", ".lock"), ("NONCE_FILE", "nonce.json"),
                            ("PAPER_NONCE_FILE", "paper-nonce.json"), ("INTENTS_FILE", "intents.json"),
-                           ("FLOWS_FILE", "flows.json"), ("READY_FILE", "ready.json"),
+                           ("FLOWS_FILE", "flows.json"), ("READY_FILE", "ready.json"), ("STAKE_OFFERS_FILE", "stake-offers.json"),
                            ("OLD_KEY_FILE", "session-key.json"), ("SIGNER_FILE", "signer.json")):
             setattr(pt, name, os.path.join(home, file))
         pt.SCRATCH_DIR = home

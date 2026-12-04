@@ -164,18 +164,29 @@ class OpenClose(Base):
         self.assertEqual(self.net.posted[-1]["signed"]["size"], str(20 * fakes.WAD))
         self.assertEqual(self.env.syncs, [OWNER])
 
-    def test_first_order_is_flagged_once(self):
+    def test_a_trade_offers_to_stake_once_the_minimum_is_held(self):
+        self.net.paper["balance"] = 1500 * fakes.WAD
         _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
                           "--key", "t:open1")
         out = run("confirm", "--key", "t:open1", "--signature", approve(prepared))[1]
-        self.assertTrue(out.get("firstOrder"), out)
+        self.assertEqual(out["stakeable"]["paper"], 1500.0)
+        self.assertIn("Want me to stake it?", out["stakeable"]["ask"])
         pid = next(iter(self.net.positions))
         _, prepared = run("close", "--ids", str(pid), "--key", "t:close1")
-        run("confirm", "--key", "t:close1", "--signature", approve(prepared))
+        out = run("confirm", "--key", "t:close1", "--signature", approve(prepared))[1]
+        self.assertNotIn("stakeable", out)  # asked already today
+        self.net.paper["balance"] = 2600 * fakes.WAD
         _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
                           "--key", "t:open2")
         out = run("confirm", "--key", "t:open2", "--signature", approve(prepared))[1]
-        self.assertNotIn("firstOrder", out)
+        self.assertEqual(out["stakeable"]["paper"], 2600.0)  # another minimum's worth since
+
+    def test_no_offer_under_the_minimum(self):
+        self.net.paper["balance"] = 900 * fakes.WAD
+        _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
+                          "--key", "t:open1")
+        out = run("confirm", "--key", "t:open1", "--signature", approve(prepared))[1]
+        self.assertNotIn("stakeable", out)
 
     def test_confirm_again_never_signs_a_second_open(self):
         _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",

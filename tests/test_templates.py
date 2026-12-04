@@ -175,37 +175,6 @@ class Trade(Base):
         self.assertEqual(bevo.finished[0], "needs_auto")
 
 
-class AutoStake(Base):
-    PARAMS = {"PAPERTRADE_SCRIPTS": str(ROOT / "scripts")}
-
-    def setUp(self):
-        super().setUp()
-        self.env.close()
-        self.env = fakes.Env(in_duty=True, butler=fakes.FakeButler(scope="main"))
-        self.net, self.butler = self.env.net, self.env.butler
-
-    def test_stakes_once_the_minimum_is_reached(self):
-        self.net.paper["balance"] = 400 * fakes.WAD
-
-        def world(n):
-            if n == 1:
-                self.net.paper["balance"] += 700 * fakes.WAD
-        bevo = run_duty("papertrade-autostake", self.PARAMS, Bevo(4, world))
-        self.assertIsNone(bevo.finished)
-        self.assertEqual([b["action"] for b in self.net.posted], ["paperStake"])
-        self.assertEqual(self.net.paper["staked"], 1100 * fakes.WAD)
-        self.assertEqual(self.net.paper["balance"], 0)
-        self.assertEqual([n for n, _ in bevo.notes], ["staked"])
-        self.words_used(bevo, "papertrade-autostake")
-
-    def test_a_wallet_that_does_not_sign_ends_with_a_note(self):
-        self.butler.auto = False
-        self.net.paper["balance"] = 2000 * fakes.WAD
-        bevo = run_duty("papertrade-autostake", self.PARAMS, Bevo(2))
-        self.assertEqual(bevo.finished[0], "needs_auto")
-        self.assertEqual(self.net.posted, [])
-
-
 class Farm(Base):
     PARAMS = {"PAPERTRADE_SCRIPTS": str(ROOT / "scripts"), "MARKET": "BTC", "MARGIN_USD": 10, "LEVERAGE": 50,
               "MOVE_PCT": 0.5, "BUDGET_USD": 20}

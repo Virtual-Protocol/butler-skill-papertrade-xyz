@@ -2,7 +2,7 @@
 name: papertrade-xyz
 description: Trade BTC and ETH perpetuals on Papertrade (papertrade.xyz) - fund the account, open a long or a short, close it, withdraw, stake PAPER, and farm it - with a session key Butler keeps in its vault.
 version: 2.0.0
-metadata: {"butler":{"moneyMoving":true,"keywords":["papertrade","papertrade.xyz","synthetic perps","1000x","high leverage","long btc","short btc","long eth","short eth","papertrade position","close my papertrade","papertrade balance","withdraw from papertrade","deposit to papertrade","stake paper","unstake paper","paper staking","claim paper rewards","my paper","paper balance","how much paper","farm paper","farm on papertrade","papertrade farm","stop farming"],"requires":{"bins":["python3","node","bevo-read","bevo-wallet","acp"]},"venue":{"id":"papertrade","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://papertrade.xyz","name":"Papertrade","chains":["evm"],"icon":"assets/icon.png"},"templates":["papertrade-trade","papertrade-farm","papertrade-autostake"]}}
+metadata: {"butler":{"moneyMoving":true,"keywords":["papertrade","papertrade.xyz","synthetic perps","1000x","high leverage","long btc","short btc","long eth","short eth","papertrade position","close my papertrade","papertrade balance","withdraw from papertrade","deposit to papertrade","stake paper","unstake paper","paper staking","claim paper rewards","my paper","paper balance","how much paper","farm paper","farm on papertrade","papertrade farm","stop farming"],"requires":{"bins":["python3","node","bevo-read","bevo-wallet","acp"]},"venue":{"id":"papertrade","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://papertrade.xyz","name":"Papertrade","chains":["evm"],"icon":"assets/icon.png"},"templates":["papertrade-trade","papertrade-farm"]}}
 ---
 
 ## When to use
@@ -105,8 +105,7 @@ reference only when a step names it: every command is in `references/helper.md`,
    ```
 
    Once confirmed: `landed: true` gives the `position`; `false` means it waits in Papertrade's
-   queue (usually under a minute): say so and read `account` again later. `firstOrder: true`: ask once
-   whether to stake PAPER automatically (`references/staking.md`).
+   queue (usually under a minute): say so and read `account` again later.
 
 6. [FIXED] Close as soon as they ask, with ids from this turn's `positions` (at most 12), or every
    position on a market, or all of them; then step 8 at once:
@@ -145,7 +144,8 @@ reference only when a step names it: every command is in `references/helper.md`,
    `expiresInMinutes`. When the owner says they approved, run its `check` line: on `confirmed`, run
    its `confirm` line with `approvalOutcome.signature` for `<SIGNATURE>`. `done: true` carries the
    result. Rejected, failed or lapsed: nothing happened; say so. Never run `confirm` with anything
-   but that card's signature.
+   but that card's signature. A trade's answer with `stakeable`: say its `ask`; on a yes,
+   `stake --all` (step 7).
 
 9. [FIXED] Wait for a card's outcome with its `check` line; never file it again to find out. A card
    exists only once `check` finds it: never tell the owner one is waiting before it does.

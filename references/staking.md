@@ -54,26 +54,13 @@ a different amount; ask.
 the change: `stakedPaper` up or down, or `rewardsUsd` back near zero with `availableUsd` in
 `account` higher. Not there after half a minute: `intent --key` (`SKILL.md`, Idempotency).
 
-## Staking automatically
+## Offering to stake
 
-**Ask once, after the first order.** When an open answers `firstOrder: true` (this wallet's first trade
-on Papertrade), ask, in their words: *"Losing trades mint PAPER to your wallet. Want me to stake it
-automatically once it reaches Papertrade's 1,000 PAPER minimum? Staked PAPER earns a share of
-Papertrade's fees in USDC, and you can unstake any time."* Read the minimum from `staking`
-(`minimumStakePaper`). Ask only then, never again on later trades, and never file anything without
-their yes.
-
-On their yes, file the `papertrade-autostake` template as `recipe_search` gives it (`duty_create`
-with `recipe`, never `code`): no wallet of its own (it stakes the PAPER in their main wallet, where
-their trades mint it), `"autoExecute": true`, a `timer` trigger every 3600 seconds, `params`
-`PAPERTRADE_SCRIPTS` (what `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"` prints),
-and the title `Stake my PAPER`. It stakes all the wallet's PAPER each time it reaches the minimum, by
-itself where Butler signs for the main wallet by itself (`bevo-wallet signer` answers
-`approval: auto`). Where it answers `card`, each stake would be a card: say so instead, and stake from
-chat when they ask. A farm stakes as it goes with its own `AUTO_STAKE` setting
-(`references/farm.md`); no second duty is needed for it.
-
-"Stop staking automatically": delete that duty. It never unstakes what it staked.
+After a trade in chat, `confirm` adds `stakeable` when the wallet's unstaked PAPER has reached
+Papertrade's minimum stake and staking is open. Say its `ask` as written. On their yes, `stake --all`
+(`SKILL.md` step 7): one card. On a no, leave it: the helper offers again only after a day, or once
+the wallet has gained another minimum's worth. Nothing ever stakes without their yes in a chat. A
+farm, which runs with no one to ask, stakes only when filed with `AUTO_STAKE` (`references/farm.md`).
 
 ## Rewards
 

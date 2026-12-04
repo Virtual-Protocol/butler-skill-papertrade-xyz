@@ -1348,6 +1348,10 @@ def confirm(owner, key, signature):
         out = _open_pair_now(owner, args, key, path)
     else:
         raise Refused(f"unknown action {action}; nothing was done")
+    if not IN_DUTY:
+        stakeable = _stake_offer(owner)
+        if stakeable:
+            out["stakeable"] = stakeable
     return {"done": True, "action": action, **out}
 
 
@@ -1408,10 +1412,6 @@ def _open_now(owner, args, key, path=None):
     before = set((pending or {}).get("before") or [p["id"] for p in holdings(owner, cfg)["positions"]])
     if path and isinstance(pending, dict) and "before" not in pending:
         _write_private(path, {**pending, "before": sorted(before)})
-    first_order = (not IN_DUTY and not before and isinstance(pending, dict) and pending.get("firstOrder") is None
-                   and not _traded_before(owner))
-    if path and first_order:
-        _write_private(path, {**(_read_json(path) or {}), "firstOrder": True})
     size = int(round(float(args["margin"]) * USDC)) * (WAD // USDC)
     intent = _send_once(owner, key, "open", path, lambda: _session_body(
         owner, "OpenPosition", "openPosition", {"instrumentId": m["id"], "isLong": args["side"] == "long",
@@ -1434,8 +1434,6 @@ def _open_now(owner, args, key, path=None):
                        f"`intent --key {key}` or `account` shows it")
     else:
         refresh_platforms(owner)
-    if first_order:
-        out["firstOrder"] = True
     return out
 
 
@@ -1502,13 +1500,40 @@ def _open_pair_now(owner, args, key, path=None):
     return out
 
 
-def _traded_before(owner):
-    """Whether the wallet has any closed Papertrade trade; unreadable counts as yes, so the first-order
-    question is never asked twice."""
+STAKE_OFFERS_FILE = os.path.join(HOME, "stake-offers.json")
+STAKE_OFFER_EVERY_S = 86400
+
+
+def _stake_offer(owner):
+    """After a chat trade: the PAPER the wallet could stake now, when it reaches Papertrade's minimum and
+    staking is open. Offered at most once a day, unless the wallet has gained a further minimum since,
+    so a "no" is not asked again on every trade. None otherwise; never in the way of the trade."""
     try:
-        return bool(_pages(owner, "trades", 1)[0])
-    except Refused:
-        return True
+        p = paper_state(owner)
+        minimum, paused = _staking_rules()
+    except (Refused, KeyError, ValueError, TypeError):
+        return None
+    if _staking_notes(p, minimum, paused)["Stake"] or p["balance"] < max(minimum, 1):
+        return None
+    now = time.time()
+    offer = []
+
+    def check(book):
+        last = book.get(owner) or {}
+        if (now - float(last.get("at") or 0) >= STAKE_OFFER_EVERY_S
+                or p["balance"] >= int(last.get("balance") or 0) + max(minimum, 1)):
+            book[owner] = {"at": now, "balance": str(p["balance"])}
+            offer.append(True)
+    try:
+        _keep(STAKE_OFFERS_FILE, check, now, STATE_KEEP_S)
+    except OSError:
+        return None
+    if not offer:
+        return None
+    return {"paper": _paper(p["balance"]), "minimumPaper": _paper(minimum),
+            "ask": f"You have {_paper_text(p['balance'])} PAPER unstaked, enough to stake (Papertrade's minimum is "
+                   f"{_paper_text(minimum)}). Staked PAPER earns a share of Papertrade's fees in USDC, and you can "
+                   "unstake any time. Want me to stake it?"}
 
 
 def _close_now(owner, args, key, path=None):

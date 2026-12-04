@@ -80,6 +80,15 @@ on their own wallets, the Platforms tab and teardown.
   waiting to land, so they opened about 37 seconds apart at different prices and the losing leg often
   lost (and minted) far less than quoted. `open-pair` puts both on one card and posts them back to
   back.
+- **The owner picks the farm's wallet, after hearing PAPER can't be transferred.** `farm-quote`
+  always gives `paperStays`, said word for word; the main wallet is the default where Butler signs
+  for it by itself, and a wallet of its own is theirs to choose (its PAPER then stays there).
+- **Staking automatically.** New template `papertrade-autostake`: an hourly duty on the main wallet
+  that stakes all of its PAPER once it reaches Papertrade's minimum stake (1,000 PAPER today), signed
+  by the wallet by itself; a wallet that does not sign by itself ends it with a note. The farm takes
+  `AUTO_STAKE`, staking after each cycle, so it needs no second duty. An open on a wallet that never
+  traded at Papertrade answers `firstOrder: true`, and Butler asks then, once, whether to stake
+  automatically (`references/staking.md`).
 - `markets` gives each market's `markPrice`. `quote` warns when the side's open-interest room is
   smaller than the position. Papertrade's minimum position is read from `markets` (it is $500
   today), never written into the docs.

@@ -35,6 +35,8 @@ Farm ticket — Papertrade (you have $<availableUsd>)
   Move per cycle     ±___%   both legs close once price moves this far, either way
   Budget             $___    the most the farm may lose; it runs until this is spent
                              or they say "stop farming"
+  Stake PAPER        yes/no  stake the minted PAPER automatically once it reaches
+                             Papertrade's minimum (AUTO_STAKE)
 ```
 
 Ask again for only the fields still blank, showing what they have filled.
@@ -64,11 +66,12 @@ Quote only once every field has their value. A refusal is said as written, and t
 shown again with that field marked for them to change. `farmNeedsUsd` is what the farm needs
 available at Papertrade.
 
-**Where it runs is `farmWallet`.** PAPER cannot be moved between wallets: it stays where it is
-minted. `main`: the farm runs on their main wallet, and its PAPER lands with their other PAPER.
-`own`: a farm on the main wallet would stop at its first open, because Butler cannot sign for it
-by itself; say `farmWalletWhy` word for word and offer a wallet of its own only if they still want
-it, knowing its PAPER stays there for good.
+**Which wallet: theirs to choose, after `paperStays`.** Always say `paperStays` word for word:
+PAPER can't be transferred, so it stays in the wallet the farm runs on. Then `farmWalletWhy`.
+`farmWallet: "main"`: offer their main wallet (the default) or a wallet of its own, and file it
+where they say. `"own"`: a farm on the main wallet would stop at its first open, because Butler
+cannot sign for it by itself, so only a wallet of its own can run it, and only if they still want
+it knowing its PAPER stays there.
 Otherwise say, from its fields only:
 
 > **{badCase}**
@@ -87,7 +90,7 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
 
 ## Filing it
 
-**On the main wallet** (`farmWallet: "main"`, the default):
+**On the main wallet** (their choice, and only when `farmWallet` is `"main"`):
 
 1. The key must be `ready` (`SKILL.md` step 1, `setup` if not), and `availableUsd` at least
    `farmNeedsUsd`: deposit the gap first (`SKILL.md` step 3, `--target` set to `farmNeedsUsd`).
@@ -99,7 +102,7 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
    - a `timer` trigger every 60 seconds;
    - `params`: `PAPERTRADE_SCRIPTS` (what `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"`
      prints), `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT` and `BUDGET_USD`, as numbers, exactly
-     as quoted (`STOP` is only for stopping it);
+     as quoted, and `AUTO_STAKE` (`true` on their yes to staking; `STOP` is only for stopping it);
    - the title `Farm PAPER on {MARKET}, ${BUDGET_USD} budget`.
 
    A refusal names the setting or field it wants: fix that one and send again. Never switch to
@@ -108,7 +111,7 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
    and minted, that the PAPER lands in their main wallet, and that "stop farming" ends it. It trades
    their own Papertrade account: deleting it closes nothing there.
 
-**On a wallet of its own** (`farmWallet: "own"`, and only after they heard `farmWalletWhy`): file it
+**On a wallet of its own** (their choice, or the only way when `farmWallet` is `"own"`): file it
 as above but with its own new wallet (`"wallet": "new"`) and a funding card (`fundUsdc`) of
 `farmNeedsUsd` plus 2 USDC (the bridge's fee and Papertrade's one-time 1 USDC to open the deposit
 address). Tell them the two cards they will see: the funding card, then the deposit card that moves
@@ -158,4 +161,5 @@ unusable one gets one note and no request until it is registered. After a reques
 another for the same legs.
 
 Its settings: `PAPERTRADE_SCRIPTS`, `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT`,
-`BUDGET_USD`, `DEPOSIT_USD`, and `STOP`, which ends it after closing its legs.
+`BUDGET_USD`, `DEPOSIT_USD`, `AUTO_STAKE` (stake the minted PAPER after each cycle once it reaches
+Papertrade's minimum), and `STOP`, which ends it after closing its legs.

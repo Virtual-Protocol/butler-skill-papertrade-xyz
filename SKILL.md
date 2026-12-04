@@ -2,7 +2,7 @@
 name: papertrade-xyz
 description: Trade BTC and ETH perpetuals on Papertrade (papertrade.xyz) - fund the account, open a long or a short, close it, withdraw, stake PAPER, and farm it - with a session key Butler keeps in its vault.
 version: 2.0.0
-metadata: {"butler":{"moneyMoving":true,"keywords":["papertrade","papertrade.xyz","synthetic perps","1000x","high leverage","long btc","short btc","long eth","short eth","papertrade position","close my papertrade","papertrade balance","withdraw from papertrade","deposit to papertrade","stake paper","unstake paper","paper staking","claim paper rewards","my paper","paper balance","how much paper","farm paper","farm on papertrade","papertrade farm","stop farming"],"requires":{"bins":["python3","node","bevo-read","bevo-wallet","acp"]},"venue":{"id":"papertrade","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://papertrade.xyz","name":"Papertrade","chains":["evm"],"icon":"assets/icon.png"},"templates":["papertrade-trade","papertrade-farm"]}}
+metadata: {"butler":{"moneyMoving":true,"keywords":["papertrade","papertrade.xyz","synthetic perps","1000x","high leverage","long btc","short btc","long eth","short eth","papertrade position","close my papertrade","papertrade balance","withdraw from papertrade","deposit to papertrade","stake paper","unstake paper","paper staking","claim paper rewards","my paper","paper balance","how much paper","farm paper","farm on papertrade","papertrade farm","stop farming"],"requires":{"bins":["python3","node","bevo-read","bevo-wallet","acp"]},"venue":{"id":"papertrade","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://papertrade.xyz","name":"Papertrade","chains":["evm"],"icon":"assets/icon.png"},"templates":["papertrade-trade","papertrade-farm","papertrade-autostake"]}}
 ---
 
 ## When to use
@@ -105,7 +105,8 @@ reference only when a step names it: every command is in `references/helper.md`,
    ```
 
    Once confirmed: `landed: true` gives the `position`; `false` means it waits in Papertrade's
-   queue (usually under a minute): say so and read `account` again later.
+   queue (usually under a minute): say so and read `account` again later. `firstOrder: true`: ask once
+   whether to stake PAPER automatically (`references/staking.md`).
 
 6. [FIXED] Close as soon as they ask, with ids from this turn's `positions` (at most 12), or every
    position on a market, or all of them; then step 8 at once:
@@ -163,8 +164,8 @@ when `recipe_search` finds it, no code. Farming PAPER: the `papertrade-farm` tem
 (`references/farm.md`). `PAPERTRADE_SCRIPTS` is what
 `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"` prints. Any other Papertrade duty:
 read `references/duty.md` first. Its own new wallet and `"autoExecute": true`, on the owner's yes to
-its rules; then no cards. A farm is the exception: PAPER cannot leave the wallet it is minted in, so
-it runs on the main wallet when `farm-quote` says `farmWallet: "main"`.
+its rules; then no cards. A farm may run on the main wallet instead, their choice: PAPER can't be
+transferred, so say so first (`references/farm.md`).
 
 ## Idempotency and retries
 

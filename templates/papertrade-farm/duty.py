@@ -9,7 +9,9 @@ goes through the helper, which signs with the session key and sends it once.
 The owner's stop arrives as STOP, a settings update that restarts this program with its state kept:
 the farm closes its own legs (only it knows which they are), then ends.
 
-Settings: PAPERTRADE_SCRIPTS, MARKET, MARGIN_USD, LEVERAGE, MOVE_PCT, BUDGET_USD, DEPOSIT_USD, STOP.
+With AUTO_STAKE, each counted cycle stakes the wallet's PAPER once it reaches Papertrade's minimum.
+
+Settings: PAPERTRADE_SCRIPTS, MARKET, MARGIN_USD, LEVERAGE, MOVE_PCT, BUDGET_USD, DEPOSIT_USD, AUTO_STAKE, STOP.
 """
 
 import json
@@ -25,6 +27,7 @@ SCRIPTS = str(PARAMS.get("PAPERTRADE_SCRIPTS") or "").rstrip("/")
 HELPER = SCRIPTS + "/papertrade.py"
 MARKET = str(PARAMS.get("MARKET") or "").strip().upper()
 STOP = PARAMS.get("STOP") is True
+AUTO_STAKE = PARAMS.get("AUTO_STAKE") is True
 WAIT = 120
 SPIKE = 0.01
 HELPER_TIMEOUT_S = 300
@@ -216,12 +219,32 @@ def report(ids):
                       paper=float(bevo.state.get("paper") or 0.0) + paper)
     bevo.log("cycle %d: ids %s pnl %+.4f paper %.4f" % (cycles, ",".join(ids), pnl, paper))
     if len(legs) < len(ids):
-        bevo.notify("cycle_unread", cycle=cycles, quiet=True)
+        # History does not show the legs yet: the note says the cycle closed, with no figures.
+        bevo.notify("cycle_closed", cycle=cycles, pnl=None, paper=None, quiet=True)
     elif any(t.get("outcome") == "liquidated" for t in legs):
         bevo.notify("cycle_wiped", cycle=cycles, pnl=round(pnl, 2), paper=round(paper), quiet=True)
     else:
         bevo.notify("cycle_closed", cycle=cycles, pnl=round(pnl, 2), paper=round(paper), quiet=True)
     return True
+
+
+def maybe_stake():
+    """AUTO_STAKE: stake all of the wallet's PAPER once it reaches Papertrade's minimum. A refusal waits
+    for the next cycle; it never stops the farm."""
+    if not AUTO_STAKE:
+        return
+    st, why = pt("staking")
+    if st is None:
+        bevo.log("staking: %s" % why)
+        return
+    held = num(st.get("paperBalance")) or 0
+    if st.get("stakeNote") or held < max(num(st.get("minimumStakePaper")) or 0, 1e-6):
+        return
+    got, why = pt("stake", "--all", "--key", key_for("stake"))
+    if got is not None and got.get("done"):
+        bevo.notify("staked", amount=round(held), total=round((num(st.get("stakedPaper")) or 0) + held), quiet=True)
+    else:
+        bevo.log("stake: %s" % (why or "the wallet did not sign by itself; stake from chat"))
 
 
 def stop_with(note, open_ids):
@@ -309,6 +332,7 @@ def farm(acct):
         if report(ids):
             bevo.state.pop("closing")
             bevo.state.pop("closed_at")
+            maybe_stake()
         return
 
     if bevo.state.get("stop"):

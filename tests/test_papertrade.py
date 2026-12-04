@@ -164,6 +164,19 @@ class OpenClose(Base):
         self.assertEqual(self.net.posted[-1]["signed"]["size"], str(20 * fakes.WAD))
         self.assertEqual(self.env.syncs, [OWNER])
 
+    def test_first_order_is_flagged_once(self):
+        _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
+                          "--key", "t:open1")
+        out = run("confirm", "--key", "t:open1", "--signature", approve(prepared))[1]
+        self.assertTrue(out.get("firstOrder"), out)
+        pid = next(iter(self.net.positions))
+        _, prepared = run("close", "--ids", str(pid), "--key", "t:close1")
+        run("confirm", "--key", "t:close1", "--signature", approve(prepared))
+        _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
+                          "--key", "t:open2")
+        out = run("confirm", "--key", "t:open2", "--signature", approve(prepared))[1]
+        self.assertNotIn("firstOrder", out)
+
     def test_confirm_again_never_signs_a_second_open(self):
         _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
                           "--key", "t:open")

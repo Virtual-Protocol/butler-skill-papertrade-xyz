@@ -42,10 +42,10 @@ itself, then trades with no more cards.
 ## On the main wallet
 
 A duty filed with no wallet of its own signs as the owner's main wallet, so its Papertrade account
-is **the owner's own**, the one chat trades in. Prefer its own wallet, except for a farm: PAPER cannot
-be moved between wallets, so a farm runs on the main wallet whenever Butler can sign for it by itself
-(`farm-quote` answers `farmWallet: "main"`; `references/farm.md`). Anything else goes on the main
-wallet only when the owner asks. Say first: it trades next to what they hold there from chat and must
+is **the owner's own**, the one chat trades in. Prefer its own wallet, except for a farm: PAPER can't
+be transferred, so the owner chooses, after hearing that, and the main wallet is the default when
+Butler can sign for it by itself (`farm-quote` answers `farmWallet: "main"`; `references/farm.md`).
+Anything else goes on the main wallet only when the owner asks. Say first: it trades next to what they hold there from chat and must
 close only what it opened; register the key (`setup`) and deposit from chat before filing, since the
 deposit from the main wallet is a card; deleting the duty closes nothing at Papertrade. Where Butler
 cannot sign for the main wallet by itself (`bevo-wallet signer` answers `approval: card`), every open

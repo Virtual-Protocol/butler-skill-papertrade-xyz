@@ -1408,6 +1408,10 @@ def _open_now(owner, args, key, path=None):
     before = set((pending or {}).get("before") or [p["id"] for p in holdings(owner, cfg)["positions"]])
     if path and isinstance(pending, dict) and "before" not in pending:
         _write_private(path, {**pending, "before": sorted(before)})
+    first_order = (not IN_DUTY and not before and isinstance(pending, dict) and pending.get("firstOrder") is None
+                   and not _traded_before(owner))
+    if path and first_order:
+        _write_private(path, {**(_read_json(path) or {}), "firstOrder": True})
     size = int(round(float(args["margin"]) * USDC)) * (WAD // USDC)
     intent = _send_once(owner, key, "open", path, lambda: _session_body(
         owner, "OpenPosition", "openPosition", {"instrumentId": m["id"], "isLong": args["side"] == "long",
@@ -1430,6 +1434,8 @@ def _open_now(owner, args, key, path=None):
                        f"`intent --key {key}` or `account` shows it")
     else:
         refresh_platforms(owner)
+    if first_order:
+        out["firstOrder"] = True
     return out
 
 
@@ -1494,6 +1500,15 @@ def _open_pair_now(owner, args, key, path=None):
     else:
         refresh_platforms(owner)
     return out
+
+
+def _traded_before(owner):
+    """Whether the wallet has any closed Papertrade trade; unreadable counts as yes, so the first-order
+    question is never asked twice."""
+    try:
+        return bool(_pages(owner, "trades", 1)[0])
+    except Refused:
+        return True
 
 
 def _close_now(owner, args, key, path=None):
@@ -2146,8 +2161,9 @@ def _farm_wallet():
     except Refused:
         approval = None
     if approval == "auto":
-        return "main", ("Your main wallet signs for Butler by itself, so the farm runs there and its PAPER lands "
-                        "with your other PAPER. Register the key (`setup`) and deposit from chat first.")
+        return "main", ("Your main wallet signs for Butler by itself, so the farm can run there and its PAPER lands "
+                        "with your other PAPER. It can run on a wallet of its own instead if you prefer, but its PAPER "
+                        "would then stay in that wallet for good.")
     return "own", ("Butler cannot sign for your main wallet by itself, so a farm there would stop at its first "
                    "open. It can run on a wallet of its own instead, but PAPER cannot be moved between wallets: "
                    "the PAPER it mints stays in that wallet for good (it can be staked there).")
@@ -2250,6 +2266,8 @@ def farm_quote(owner, market, margin, leverage, move_pct, budget):
         "paperNote": ("PAPER per cycle is Papertrade's own rule on today's supply. While Papertrade's pool is in "
                       "deficit a loss can mint up to 5x more; it never mints less."),
         "farmWallet": farm_wallet, "farmWalletWhy": farm_wallet_why,
+        "paperStays": ("PAPER can't be transferred: it stays in the wallet the farm runs on, where it can only be "
+                       "staked, never sent to another wallet."),
     }
 
 

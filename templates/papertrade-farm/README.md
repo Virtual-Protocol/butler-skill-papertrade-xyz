@@ -9,13 +9,11 @@ ready (deposit once → credit → register the session key) → open a long + a
 
 It checks once a minute, from the moment it is filed.
 
-- **Which wallet.** PAPER cannot be moved between wallets: it stays in the wallet it was minted in,
-  where it can only be staked. So the farm runs on the owner's **main wallet**, filed with no wallet
-  of its own and `"autoExecute": true`, once `farm-quote` answers `farmWallet: "main"` (Butler signs
-  for the main wallet by itself). Register the session key (`setup`) and deposit the farm's funds
-  from chat first; then the farm asks nothing. Where `farmWallet` is `"own"`, a farm on the main
-  wallet would stop at its first open: it can run on a wallet of its own only after the owner hears
-  that its PAPER stays in that wallet for good.
+- **Which wallet.** PAPER can't be transferred: it stays in the wallet the farm runs on, where it
+  can only be staked. The owner is told so and picks. On their **main wallet** (the default, possible
+  when `farm-quote` answers `farmWallet: "main"`), it is filed with no wallet of its own and
+  `"autoExecute": true`, after `setup` and the deposit from chat; then it asks nothing. On a wallet
+  of its own, its PAPER stays in that wallet for good.
 - **Ready.** The helper's `ready` checks the account holds a cycle's two legs and the key is
   registered. On its own wallet it first moves `DEPOSIT_USD` (two legs' margin plus the budget by
   default) from the funding card's USDC to the Papertrade deposit address, which Butler always asks
@@ -37,6 +35,7 @@ It checks once a minute, from the moment it is filed.
 | `MOVE_PCT` | the price move in percent, either way from the legs' average entry, that closes both |
 | `BUDGET_USD` | what the closed cycles may lose in all; the farm stops once that is spent |
 | `DEPOSIT_USD` | optional; what to move into Papertrade once; `2 × MARGIN_USD + BUDGET_USD` by default |
+| `AUTO_STAKE` | `true` stakes the wallet's PAPER after each cycle once it reaches the minimum |
 | `STOP` | `true` ends the farm after closing its legs; set it with a settings update, never by pausing |
 
 On the main wallet there is no funding card: the account needs `farm-quote`'s `farmNeedsUsd`

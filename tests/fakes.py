@@ -123,12 +123,18 @@ class FakeNet:
                 move = (mid * 10 - entry) / entry * (1 if is_long else -1)
                 pnl = max(int(margin * lev * move), -margin)
                 self.balance += margin + pnl
+                if pnl < 0:
+                    self.paper["balance"] += -pnl * 100
                 self.trades.insert(0, {"positionId": str(i), "symbol": "BTC" if inst == 0 else "ETH", "isLong": is_long,
                                        "kind": "Closed", "marginRaw": str(margin), "userPaidFeeRaw": "0",
                                        "adjustedPnlRaw": str(pnl), "priceScaleRaw": "10", "entryPriceRaw": str(entry),
                                        "exitPriceRaw": str(int(mid * 10)), "leverage": lev,
                                        "paperMintedRaw": str(-pnl * 100 if pnl < 0 else 0),
                                        "openedAtMs": opened * 1000, "timestampMs": int(time.time() * 1000)})
+        elif primary == "Stake":
+            amount = int(msg["amount"])
+            self.paper["balance"] -= amount
+            self.paper["staked"] += amount
         elif primary == "WithdrawToCore":
             amount = int(msg["amount"]) * 10 ** 12
             if amount > self.balance:

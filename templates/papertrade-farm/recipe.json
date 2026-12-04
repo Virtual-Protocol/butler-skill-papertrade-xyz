@@ -19,7 +19,8 @@
     "pf:<duty>:setup:0:<wallet>:deposit:<n>",
     "pf:<duty>:setup:0:<wallet>:register:<n>",
     "pf:<duty>:open:<n>",
-    "pf:<duty>:close:<n>"
+    "pf:<duty>:close:<n>",
+    "pf:<duty>:stake:<n>"
   ],
   "params": {
     "type": "object",
@@ -72,6 +73,11 @@
         "minimum": 5,
         "description": "Optional: USDC to move from the duty wallet into Papertrade once at the start; two legs' margin plus the budget by default."
       },
+      "AUTO_STAKE": {
+        "type": "boolean",
+        "default": false,
+        "description": "true stakes the wallet's PAPER after each cycle once it reaches Papertrade's minimum stake."
+      },
       "STOP": {
         "type": "boolean",
         "default": false,
@@ -117,10 +123,6 @@
       "text": "Cycle {cycle} closed · ${pnl} · {paper} PAPER minted · a leg was wiped out",
       "kind": "progress"
     },
-    "cycle_unread": {
-      "text": "Cycle {cycle} closed · Papertrade's history does not show its figures yet",
-      "kind": "progress"
-    },
     "full": {
       "text": "Papertrade is full on {MARKET} {side} right now, so your farm is waiting · it starts the next cycle by itself once both sides have room",
       "push": "Farm waiting for room"
@@ -144,6 +146,10 @@
     "stopped_funds": {
       "text": "Farm done: less than a cycle's two legs of margin is left · {cycles} cycles · {paper} PAPER minted · ${spent} of your ${BUDGET_USD} budget spent",
       "push": "Farm done"
+    },
+    "staked": {
+      "text": "Staked {amount} PAPER on Papertrade · {total} staked in all",
+      "kind": "progress"
     }
   }
 }

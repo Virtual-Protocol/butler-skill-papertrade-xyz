@@ -5,12 +5,13 @@ at a loss or are liquidated (`paperMinted` in `history`), and it cannot be sent 
 wallet. Staked, it earns a share of Papertrade's trading fees, paid in USDC. Stake and
 unstake take effect at once, with no lockup and no cooldown.
 
-All three actions are signed by the owner's wallet, each through its own approval card
-(`SKILL.md` step 8). The session key cannot sign any of them, and a duty never files one.
+All three actions are signed by the wallet itself, each through its own approval card
+(`SKILL.md` step 8); a duty's own wallet signs them by itself. The session key cannot sign
+any of them.
 
 ## Reading it
 
-`python3 /tmp/papertrade.py staking --owner <OWNER>` reads the chain directly. Relay its
+`python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts/papertrade.py" staking` reads the chain directly. Relay its
 figures; never work one out.
 
 | Field | Means |
@@ -28,9 +29,9 @@ figures; never work one out.
 
 | Owner says | `<OP>` | Does |
 | --- | --- | --- |
-| "stake my PAPER" | `stake` | moves PAPER from the wallet into staking. `--amount` in PAPER, or `all` |
-| "unstake", "take my PAPER out" | `unstake` | moves staked PAPER back to the wallet. Rewards already earned stay claimable. `--amount` in PAPER, or `all` |
-| "claim my rewards" | `claim` | moves the USDC rewards into the Papertrade balance (`availableUsd`), from where they can be withdrawn (`SKILL.md` step 8). No `--amount`: it claims all of it |
+| "stake my PAPER" | `stake` | moves PAPER from the wallet into staking. `--amount` in PAPER, or `--all` |
+| "unstake", "take my PAPER out" | `unstake` | moves staked PAPER back to the wallet. Rewards already earned stay claimable. `--amount` in PAPER, or `--all` |
+| "claim my rewards" | `claim` | moves the USDC rewards into the Papertrade balance (`availableUsd`), from where they can be withdrawn (`SKILL.md` step 7). No `--amount`: it claims all of it |
 
 Before the card, say what it does in their words:
 
@@ -43,21 +44,21 @@ Before the card, say what it does in their words:
 "About" for a claim: rewards keep arriving, and the claim takes whatever is there when it
 lands.
 
-When a `-typed-data` command refuses, say its reason as written and file nothing. It makes
-the checks Papertrade makes, so a card is never filed only to be refused. Never offer a
-different amount; ask.
+When `stake`, `unstake` or `claim` refuses, say its reason as written and file nothing. It
+makes the checks Papertrade makes, so a card is never filed only to be refused. Never offer
+a different amount; ask.
 
 ## Done
 
-A `201` is queued, not done. Read `staking` until it shows the change: `stakedPaper` up or
-down, or `rewardsUsd` back near zero with `availableUsd` in `account` higher. Not there
-after half a minute: "Accepted but not landed" in `SKILL.md`.
+`confirm`'s `done: true` is queued at Papertrade, not landed. Read `staking` until it shows
+the change: `stakedPaper` up or down, or `rewardsUsd` back near zero with `availableUsd` in
+`account` higher. Not there after half a minute: `intent --key` (`SKILL.md`, Idempotency).
 
 ## Rewards
 
 Rewards come from two places:
 
-- **A fee share:** half of every 2% fee, from a winning close's gain and from the pool's
+- **A fee share:** half of every win fee, from a winning close's gain and from the pool's
   gain on a losing close or a liquidation.
 - **The pool's overflow:** once the pool is above its staker cap, every further dollar it
   gains goes to stakers. Papertrade sets the cap and can change it (it has been $5M, with a

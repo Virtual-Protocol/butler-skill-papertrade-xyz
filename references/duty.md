@@ -1,107 +1,88 @@
-# Papertrade from a duty
+# Running this skill in a duty
 
-A duty can read the account and close (or open) with the same session key the chat uses,
-with no card: the key signs. It cannot make a key, renew one, withdraw or file any owner
-card. Those need the owner, so they happen in a chat; the helper refuses them in a duty.
+A duty trades Papertrade from its own wallet, with a Papertrade account and a session key of its own,
+and runs the same helper commands as a chat. Read this before filing one. One position opened now or
+at a price and closed at a target, a stop or a time, up to N times, is the `papertrade-trade`
+template; farming PAPER is `papertrade-farm` (`references/farm.md`). Both need no code; everything
+below about the owner's yes and filing still applies to them. Anything else: write the program the
+way the duty-code skill shows.
 
-## Filing one, from a chat
+## Before filing: the owner's yes
 
-1. Run `SKILL.md` step 1 as always, and check `sessionKey.action` is `ready`. A duty
-   filed on a key that is not usable closes nothing.
-2. Get the path the duty runs:
+A duty has nobody to ask, so everything `SKILL.md` asks for before an open is settled when the duty
+is proposed, in the owner's own words: the market, long or short, the margin and the leverage of
+each open; what opens a position and what closes it (a price, a result, a time); how many; and the
+most it is funded with. Butler does not choose any of these. Then say, before they agree:
 
-   ```sh
-   python3 /tmp/papertrade.py duty-helper --owner <OWNER>
-   ```
+- the duty's wallet gets its own Papertrade account, and its own session key that the wallet
+  registers (opens and closes only, never a withdrawal);
+- the deposit names Papertrade's deposit address, so Butler may ask them to approve it once;
+- the bad case in dollars (`badCase` from `quote`), and that Papertrade keeps no stop orders: the
+  duty checks once a minute, and at high leverage a fast move can wipe a position out before a check
+  sees it.
 
-   `helper` is a copy of the helper beside the key (`~/.papertrade/papertrade.py`). Every
-   chat run keeps it current. A duty's HOME is its own folder, so the copy is what finds
-   the key; never have a duty extract its own.
-3. File the duty with a `timer` trigger (60 seconds is enough) and its settings in
-   `PARAMS`: `PAPERTRADE_HELPER` (the `helper` path), the position id from this turn's
-   `positions`, and the owner's figures. Before filing, tell the owner two things in
-   plain words:
-   - it checks once a minute against the price `account` reads, before fees;
-   - at high leverage a fast move can liquidate the position before a check sees it.
+Their yes to the duty, after hearing this, is the say-so for every open it makes inside those rules.
 
-## What the duty does
+## Filing it
 
-- Read the owner with `bevo.read("/me")["user"]["agentWalletAddress"]`.
-- Run `python3 PARAMS["PAPERTRADE_HELPER"] <command> --owner <owner>`, and send the
-  `bodyFile` a build prints with the same `curl` as `SKILL.md`, once.
-- When `sessionKey.action` is not `ready`, notify the owner once (`bevo.notify`) and send
-  nothing until it is `ready` again. `renew` still closes.
-- After a `201`, build nothing more for that position for two minutes: a close lands in
-  seconds, and the next tick sees it gone.
-- Once the position is gone, finish with `bevo.done()`.
-- Open only on terms the owner set when filing (market, side, margin, leverage, each in
-  `PARAMS`), with the bad case said to them then: a duty asks no one before it opens.
+File the duty with its own new wallet (`"wallet": "new"`), its funding card (`fundUsdc`, the owner's
+figure, USDC on Base) and `"autoExecute": true`. **Always send `"autoExecute": true` on the create
+itself**: without it the key's registration and every open wait on a card.
 
-## A stop-loss and take-profit duty
+Size the funding card for the margin of every position the duty may hold at once, plus 2 USDC (the
+bridge's fee and Papertrade's one-time 1 USDC to open the deposit address), and never under 12 USDC:
+Papertrade credits nothing under 10. Tell the owner which card they will see before it is filed, and
+that the duty starts the moment they approve it: it moves the money to Papertrade, waits for the
+credit (a few minutes), registers its key, then trades.
 
-Closes one position when its PnL before fees reaches `-STOP_LOSS_USD` or
-`TAKE_PROFIT_USD`. Tested against Papertrade with the duty SDK.
+## On the main wallet
+
+A duty filed with no wallet of its own signs as the owner's main wallet, so its Papertrade account
+is **the owner's own**, the one chat trades in. Prefer its own wallet; use the main wallet only when
+the owner asks (a farm that should mint PAPER into their main wallet, say), and say first: it trades
+next to what they hold there from chat and must close only what it opened; the main wallet does not
+sign by itself, so register the key from a chat (`setup`) before filing; deleting the duty closes
+nothing at Papertrade. `status` and `ready` answer `walletScope: "main"` then.
+
+## Calling the helper from a duty
+
+- Every command by its bare name (`python3`, `acp`, `bevo-wallet`). The helper's own path is the one
+  exception: write in full the folder `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"`
+  prints in the chat that files it. Never `~` or `$HOME` in the duty.
+- Never pass `--owner`: the helper reads the duty's wallet from Butler's server.
+- One command at a time.
+- It prints one JSON object, which `r = bevo.run([...])` reads: `r.ok` is `True` for every answer,
+  whatever `status` says (`ready`'s step). Only `r.ok is False` is a refusal (`r.message`);
+  `r.ok is None` (no answer) is unknown: look an open up with `intent --key` before anything is sent
+  again.
+
+## Setup: `ready`, above the loop and on each tick
 
 ```python
-import json
-import os
-import subprocess
-import time
-
-import bevo
-
-PARAMS = json.loads(os.environ.get("PARAMS") or "{}")
-INTENTS = "https://exchange.papertrade.xyz/intents"
-
-
-def helper(*args):
-    run = subprocess.run(["python3", PARAMS["PAPERTRADE_HELPER"], *args],
-                         capture_output=True, text=True, timeout=120, check=False)
-    if run.returncode != 0:
-        bevo.log(f"papertrade {args[0]}: {run.stderr.strip()}")
-        return None
-    return json.loads(run.stdout)
-
-
-def send(body_file):
-    run = subprocess.run(["curl", "-sS", "-X", "POST", INTENTS, "-H", "Content-Type: application/json",
-                          "--data", "@" + body_file, "-w", "\n%{http_code}"],
-                         capture_output=True, text=True, timeout=60, check=False)
-    lines = run.stdout.strip().splitlines()
-    return (lines[-1] if lines else "no answer"), "\n".join(lines[:-1])
-
-
-owner = bevo.read("/me")["user"]["agentWalletAddress"]
-position_id = str(PARAMS["POSITION_ID"])
-for tick in bevo.ticks():
-    acct = helper("account", "--owner", owner)
-    if acct is None:
-        continue
-    key = acct["sessionKey"]
-    if key["action"] != "ready" and not bevo.state.get("told_key"):
-        bevo.notify("Your Papertrade session key needs renewing. Ask me about Papertrade in a chat "
-                    "to approve it; until then I cannot close this position.", push="Renew Papertrade key")
-        bevo.state["told_key"] = True
-    if key["action"] not in ("ready", "renew"):
-        continue
-    position = next((p for p in acct["positions"] if p["id"] == position_id), None)
-    if position is None:
-        bevo.done(f"Your Papertrade position {position_id} is closed; nothing left to watch.")
-    pnl = position["pnlUsdBeforeFees"]
-    if pnl is None:
-        continue
-    hit = pnl <= -PARAMS["STOP_LOSS_USD"] or pnl >= PARAMS["TAKE_PROFIT_USD"]
-    if not hit or time.time() - bevo.state.get("sent_at", 0) < 120:
-        continue
-    built = helper("close", "--owner", owner, "--ids", position_id)
-    if built is None:
-        continue
-    status, answer = send(built["bodyFile"])
-    bevo.state["sent_at"] = time.time()
-    bevo.log(f"close {position_id} at {pnl:+.2f}: {status} {answer}")
-    if status == "201":
-        bevo.notify(f"Closing your Papertrade {position['market']} {position['side']} at "
-                    f"{pnl:+.2f} USD before fees.", push="Papertrade close sent")
+got = bevo.run(["python3", HELPER, "ready", "--need", "20", "--key", "x:%s:setup:0" % bevo.SERVICE_ID])
 ```
 
-Its settings: `PAPERTRADE_HELPER`, `POSITION_ID`, `STOP_LOSS_USD` and `TAKE_PROFIT_USD`.
+`status` is one step at a time: `waiting_funds` (the funding card's USDC has not landed),
+`depositing` / `deposit_card` (the move to Papertrade is on its way, or waits for the owner),
+`crediting`, `registering`, then `ready`. Trade only on `ready`. `setup_card` (the wallet does not
+sign by itself), `deposit_failed`, `setup_failed` and `short` end the duty with their `why`. It
+deposits once per `--key`, ever.
+
+## What a duty may run
+
+Everything a chat runs. In a duty whose wallet signs by itself, `open`, `close`, `withdraw` and the
+staking commands sign and confirm at once and answer `done: true`; an answer with `needsApproval`
+still set means the wallet did not sign by itself: end the duty with a note. Keys a duty passes
+contain `bevo.SERVICE_ID`, one per open or close (`x:<SERVICE_ID>:open:<n>`), never reused.
+
+An open answers `landed: true` with its `position` (keep its `id`), or `landed: false` while it waits
+in Papertrade's queue: find it on a later tick among `account` `positions` that were not there
+before, or ask `intent --key`. A position never closes itself except by a wipe-out: watch
+`pnlUsdBeforeFees` against the owner's levels and `close --ids <id>` when one is reached.
+
+## When it is deleted
+
+Butler empties the duty's Papertrade account (`scripts/venue.py`): it closes every position with the
+session key, then the duty's wallet withdraws the free USDC to its own Hyperliquid account. Under
+Papertrade's 10 USDC minimum, the rest stays and is listed. PAPER the duty minted stays in its wallet
+and is listed too.

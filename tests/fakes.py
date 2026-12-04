@@ -59,6 +59,7 @@ class FakeNet:
         self.session_nonce = 0
         self.paper_nonce = 0
         self.paper = {"balance": 0, "staked": 0, "pending": 0}
+        self.paper_supply = 9_608_039_445 * WAD
         self.flows = []
         self.trades = []
         self.funding = {"items": [], "coreAccount": core}
@@ -180,6 +181,8 @@ class FakeNet:
             return word(self.paper["staked"])
         if s8 == sel("pendingReward(address)"):
             return word(self.paper["pending"])
+        if s8 == sel("totalSupply()"):
+            return word(self.paper_supply)
         if s8 == sel("totalStaked()"):
             return word(max(self.paper["staked"], 1))
         raise AssertionError(f"no fake for eth_call {s8} on {to}")
@@ -240,7 +243,8 @@ class FakeButler:
     def __call__(self, argv, timeout=60):
         self.calls.append(argv)
         if argv[:2] == ["bevo-wallet", "signer"]:
-            return {"signerWallet": s.address_of(self.key), "walletScope": self.scope}
+            return {"signerWallet": s.address_of(self.key), "walletScope": self.scope,
+                    "approval": "auto" if self.auto else "card"}
         if argv[:2] == ["bevo-read", "me"]:
             return {"user": {"locale": self.locale}}
         if argv[:2] == ["bevo-wallet", "sign-typed-data"]:

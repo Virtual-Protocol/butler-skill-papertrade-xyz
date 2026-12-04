@@ -20,8 +20,7 @@ funding card, not on the first tick.
 - **Entry.** `ENTRY: now` opens at once. `below` waits until Papertrade's price (Hyperliquid's mid)
   is at or under `ENTRY_PRICE`, `above` until it is at or over it.
 - **Open.** One `open` with `MARKET`, `SIDE`, `MARGIN_USD` and `LEVERAGE`, signed with the session
-  key and sent once. The note gives the entry price, the position in dollars and the move that
-  wipes it out.
+  key and sent once; its note gives the entry price, the position and the move that wipes it out.
 - **Close.** Papertrade keeps no stop orders, so the duty checks the position's result before fees
   each minute: at `TAKE_PROFIT_PCT` up or `STOP_LOSS_PCT` down (percent of the margin) it closes.
   `CLOSE_AFTER_HOURS` closes a trade still open after that long. At high leverage a fast move can
@@ -54,7 +53,7 @@ funding card (`fundUsdc`) is at least `DEPOSIT_USD`, or `MARGIN_USD` plus 2 USDC
 - **Open twice.** Every open and close has its own key and is sent once; an open that has not shown
   is looked for in Papertrade's queue by that key before a new one is sent. After five opens
   Papertrade refused, it finishes.
-- **Touch a position it did not open.** It follows only the position id its own open returned.
-- **Withdraw or deposit again.** Deleting the duty closes its Papertrade account out and brings the
-  money home. One deposit, ever; a trade it cannot cover finishes the duty.
-- **Resize, re-lever or switch market**, or **sign without auto-execute** (it ends with a note).
+- **Touch a position it did not open.** It follows only its own open's position id.
+- **Deposit again.** One deposit, ever; a trade it cannot cover finishes the duty. Deleting the duty
+  empties its account and brings the money home.
+- **Resize, re-lever, switch market**, or sign without auto-execute (it ends with a note).

@@ -126,6 +126,7 @@ APPROVAL_TYPE = "VenueAction"
 APPROVAL_ACTION_FIELDS = {
     "open": ("market", "side", "margin", "leverage", "position", "risk"),
     "close": ("markets", "positions"),
+    "open_pair": ("market", "margin", "leverage", "position", "risk"),
 }
 APPROVAL_BINDING = (("key", "string"), ("detailsHash", "bytes32"), ("deadline", "uint64"))
 
@@ -1119,11 +1120,14 @@ def _not_reused(key):
 # app speaks. This skill's own reviewed strings, never a model's.
 SUMMARY = {
     "en": {"open": "Open {coin} {side} · {margin} margin at {lev}x", "close_one": "Close {coin} {side} #{id}",
-           "close_many": "Close {count} positions", "long": "long", "short": "short"},
+           "close_many": "Close {count} positions", "open_pair": "Open {coin} long + short · {margin} each at {lev}x",
+           "long": "long", "short": "short"},
     "ko": {"open": "{coin} {side} 진입 · 증거금 {margin} · {lev}배", "close_one": "{coin} {side} 청산 · #{id}",
-           "close_many": "포지션 {count}건 청산", "long": "롱", "short": "숏"},
+           "close_many": "포지션 {count}건 청산", "open_pair": "{coin} 롱+숏 진입 · 각 증거금 {margin} · {lev}배",
+           "long": "롱", "short": "숏"},
     "zh": {"open": "开{side} {coin} · 保证金 {margin} · {lev}倍", "close_one": "平仓 {coin} {side}仓 · #{id}",
-           "close_many": "平仓 {count} 个仓位", "long": "多", "short": "空"},
+           "close_many": "平仓 {count} 个仓位", "open_pair": "同时开多和空 {coin} · 每边保证金 {margin} · {lev}倍",
+           "long": "多", "short": "空"},
 }
 READING = {
     "en": {"position": "Position", "position_v": "{size} {coin} {side}", "margin": "Your money",
@@ -1131,19 +1135,28 @@ READING = {
            "fee_v": "{rate} of a winning close's gain; a loss pays nothing extra",
            "closes": "Closes", "closes_v": "{what}", "returns": "Returns", "returns_v": "what is left of the margin, to your Papertrade balance",
            "purpose_open": "You asked to open a {coin} {side} on Papertrade",
-           "purpose_close": "You asked to close Papertrade positions"},
+           "purpose_close": "You asked to close Papertrade positions",
+           "pair_position_v": "{size} {coin} long and {size} {coin} short", "pair_margin_v": "{margin} margin on each",
+           "pair_risk_v": "a {move}% move wipes out one leg's {margin}",
+           "purpose_pair": "Your PAPER farm opens a {coin} long and short together on Papertrade"},
     "ko": {"position": "포지션", "position_v": "{coin} {side} {size}", "margin": "내 자금",
            "margin_v": "증거금 {margin}", "risk": "위험", "fee": "수수료",
            "fee_v": "수익 청산 시 수익의 {rate}, 손실 시 추가 비용 없음",
            "closes": "청산 대상", "closes_v": "{what}", "returns": "반환", "returns_v": "남은 증거금은 Papertrade 잔고로 돌아갑니다",
            "purpose_open": "Papertrade에서 {coin} {side} 진입을 요청하셨습니다",
-           "purpose_close": "Papertrade 포지션 청산을 요청하셨습니다"},
+           "purpose_close": "Papertrade 포지션 청산을 요청하셨습니다",
+           "pair_position_v": "{coin} 롱 {size}, 숏 {size}", "pair_margin_v": "각 증거금 {margin}",
+           "pair_risk_v": "{move}% 움직이면 한쪽 {margin} 전액 손실",
+           "purpose_pair": "PAPER 파밍이 Papertrade에서 {coin} 롱과 숏을 함께 진입합니다"},
     "zh": {"position": "仓位", "position_v": "{coin} {side}仓 {size}", "margin": "你的资金",
            "margin_v": "保证金 {margin}", "risk": "风险", "fee": "费用",
            "fee_v": "盈利平仓收取收益的 {rate}，亏损不另收费",
            "closes": "平仓", "closes_v": "{what}", "returns": "返还", "returns_v": "剩余保证金返回你的 Papertrade 余额",
            "purpose_open": "你要求在 Papertrade 开{side} {coin}",
-           "purpose_close": "你要求平仓 Papertrade 仓位"},
+           "purpose_close": "你要求平仓 Papertrade 仓位",
+           "pair_position_v": "{coin} 多仓 {size}，空仓 {size}", "pair_margin_v": "每边保证金 {margin}",
+           "pair_risk_v": "波动 {move}% 即损失一边全部 {margin}",
+           "purpose_pair": "你的 PAPER 挖矿在 Papertrade 同时开 {coin} 多仓和空仓"},
 }
 RISK = {
     "en": "a {move}% move against you and the whole {margin} is gone",
@@ -1178,6 +1191,11 @@ def card_fields(action, args, lang):
         risk = RISK.get(lang, RISK["en"]).format(move=_move_text(lev), margin=_money(margin))
         return "open", {"market": args["market"], "side": side, "margin": _money(margin), "leverage": f"{lev}x",
                         "position": _money(margin * lev), "risk": risk}
+    if action == "open_pair":
+        margin, lev = float(args["margin"]), int(args["leverage"])
+        risk = READING.get(lang, READING["en"])["pair_risk_v"].format(move=_move_text(lev), margin=_money(margin))
+        return "open_pair", {"market": args["market"], "margin": _money(margin), "leverage": f"{lev}x",
+                             "position": _money(margin * lev), "risk": risk}
     if action == "close":
         markets_ = sorted({p["market"] for p in args["positions"]})
         ids = ", ".join(f"#{p['id']}" for p in args["positions"])
@@ -1190,6 +1208,9 @@ def card_summary(action, args, lang):
     if action == "open":
         text = words["open"].format(coin=args["market"], side=words[args["side"]],
                                     margin=_money(float(args["margin"])), lev=int(args["leverage"]))
+    elif action == "open_pair":
+        text = words["open_pair"].format(coin=args["market"], margin=_money(float(args["margin"])),
+                                         lev=int(args["leverage"]))
     elif len(args["positions"]) == 1:
         p = args["positions"][0]
         text = words["close_one"].format(coin=p["market"], side=words.get(p["side"], p["side"]), id=p["id"])
@@ -1210,6 +1231,14 @@ def _reading(action, args, lang, win_fee):
         if win_fee is not None:
             rows[r["fee"]] = r["fee_v"].format(rate=f"{win_fee * 100:g}%")
         purpose = r["purpose_open"].format(coin=args["market"], side=side[args["side"]])
+    elif action == "open_pair":
+        margin, lev = float(args["margin"]), int(args["leverage"])
+        rows = {r["position"]: r["pair_position_v"].format(size=_money(margin * lev), coin=args["market"]),
+                r["margin"]: r["pair_margin_v"].format(margin=_money(margin)),
+                r["risk"]: r["pair_risk_v"].format(move=_move_text(lev), margin=_money(margin))}
+        if win_fee is not None:
+            rows[r["fee"]] = r["fee_v"].format(rate=f"{win_fee * 100:g}%")
+        purpose = r["purpose_pair"].format(coin=args["market"])
     else:
         what = ", ".join(f"{p['market']} {side.get(p['side'], p['side'])} #{p['id']}" for p in args["positions"])
         rows = {r["closes"]: r["closes_v"].format(what=what), r["returns"]: r["returns_v"]}
@@ -1315,6 +1344,8 @@ def confirm(owner, key, signature):
         out = _open_now(owner, args, key, path)
     elif action == "close":
         out = _close_now(owner, args, key, path)
+    elif action == "open_pair":
+        out = _open_pair_now(owner, args, key, path)
     else:
         raise Refused(f"unknown action {action}; nothing was done")
     return {"done": True, "action": action, **out}
@@ -1397,6 +1428,69 @@ def _open_now(owner, args, key, path=None):
         _expect(owner, "trade")
         out["next"] = ("Papertrade accepted it and it waits in its queue; it usually lands within a minute. "
                        f"`intent --key {key}` or `account` shows it")
+    else:
+        refresh_platforms(owner)
+    return out
+
+
+def _open_pair_now(owner, args, key, path=None):
+    """A long and a short of the same size, sent back to back so both take the same price: each signed
+    first, kept beside the card, then posted one after the other with nothing in between. A `confirm`
+    run again sends the same two signed requests. The first leg refused opens nothing; the second
+    refused leaves the first open, and says so (`refused`)."""
+    mk = markets()
+    m = _market(mk, args["market"])
+    cfg = config(paper=False)
+    pending = _read_json(path) if path else None
+    size = int(round(float(args["margin"]) * USDC)) * (WAD // USDC)
+    sides = [args["first"], "short" if args["first"] == "long" else "long"]
+    if isinstance(pending, dict) and pending.get("bodies"):
+        bodies, intents, before = pending["bodies"], pending["intentIds"], set(pending.get("before") or [])
+    else:
+        before = {p["id"] for p in holdings(owner, cfg)["positions"]}
+        built = [_session_body(owner, "OpenPosition", "openPosition",
+                               {"instrumentId": m["id"], "isLong": side == "long", "size": size,
+                                "leverage": int(args["leverage"]), "useDebt": False}, cfg) for side in sides]
+        bodies, intents = [b for b, _ in built], [i for _, i in built]
+        if path:
+            _write_private(path, {**(pending or {}), "bodies": bodies, "intentIds": intents, "before": sorted(before)})
+    answers = []
+    for body in bodies:
+        try:
+            answers.append(_post(body))
+        except Refused as e:
+            answers.append((None, str(e)))
+    sent = [status == 201 or (status is not None and "intent_conflict" in text) for status, text in answers]
+    if not sent[0]:
+        status, text = answers[0]
+        if status is None:
+            raise Refused(f"{text}. It may have reached Papertrade: run the same `confirm` again (it sends the same "
+                          f"signed requests, never new ones), or `intent --key {key}`")
+        if path and os.path.exists(path):
+            os.remove(path)
+        raise Refused(_refusal(status, text))
+    _remember(owner, key, "open_pair", intents[0], "accepted")
+    if path and os.path.exists(path):
+        os.remove(path)
+
+    def landed():
+        try:
+            new = [p for p in holdings(owner, cfg)["positions"] if p["id"] not in before
+                   and p["market"] == m["symbol"] and p["leverage"] == int(args["leverage"])]
+        except Refused:
+            return None
+        got = {s: next((p for p in new if p["side"] == s), None) for s in sides}
+        return got if all(got[s] for s, ok in zip(sides, sent) if ok) else None
+    legs = _wait(landed)
+    out = {"intentIds": [i for i, ok in zip(intents, sent) if ok], "market": m["symbol"],
+           "marginUsd": float(args["margin"]), "leverage": int(args["leverage"]), "landed": legs is not None,
+           "legs": [legs[s] for s in sides if legs and legs.get(s)] if legs else []}
+    if not sent[1]:
+        status, text = answers[1]
+        out["refused"] = {"side": sides[1], "why": (_refusal(status, text) if status is not None else text)[:300]}
+    if legs is None:
+        _expect(owner, "trade")
+        out["next"] = "Papertrade accepted them and they wait in its queue; `account` shows them within a minute"
     else:
         refresh_platforms(owner)
     return out
@@ -1491,6 +1585,16 @@ def _needs_key(owner, cfg):
     if st["action"] not in ("ready", "renew"):
         raise Refused(NEEDS_SETUP)
     return st
+
+
+def open_pair_prepare(owner, market, margin, leverage, first, key):
+    """The farm's cycle: one card for a long and a short of the same size, sent together on `confirm`."""
+    q, m = quote(owner, market, first, margin, leverage, with_key=False)
+    if 2 * q["marginUsd"] > q["availableUsd"] + 1e-9:
+        raise Refused(f"two legs need ${2 * q['marginUsd']:g} and ${q['availableUsd']} is available at Papertrade")
+    _needs_key(owner, config(paper=False))
+    args = {"market": m["symbol"], "margin": q["marginUsd"], "leverage": q["leverage"], "first": first}
+    return prepare_venue(owner, "open_pair", args, key, markets()["winFeeRate"])
 
 
 def open_prepare(owner, market, side, margin, leverage, key):
@@ -2007,20 +2111,46 @@ FARM_DEADBAND = 2e-5
 FARM_MINT_SHARE = 0.98
 FARM_MAINTENANCE = 5e-4      # a leg is wiped out this far before 1/leverage
 FARM_QUEUE_ROOM = 3e-3       # room past the exit for a close waiting in Papertrade's queue
+# Papertrade's mint curve since contract set 2 (2026-10-21): a loss with basis g mints
+# supply * (e^(c*g) - 1), c set once by activateRebate() and fixed (docs.papertrade.xyz/how/mint-curve).
+# No contract this helper reads exposes rebateC36(); the documented c matched live mints to the cent
+# on 2026-12-04. While Papertrade's LP is below zero, the part of a loss refilling it counts up to 5x.
+FARM_MINT_C = 1.101e-9
 
 
 def _farm_wipeout(leverage):
     return max(2 * FARM_DEADBAND, 1 / leverage - FARM_MAINTENANCE)
 
 
-def _farm_paper_rate(owner):
-    """PAPER per $1 lost, from the wallet's own losing closes. Papertrade publishes no rate, so with
-    no losing close yet it is unknown, never guessed."""
-    lost = minted = 0.0
-    for t in history(owner, 50)["trades"]:
-        if t["paperMinted"] > 0 and t["pnlUsd"] < 0:
-            lost, minted = lost - t["pnlUsd"], minted + t["paperMinted"]
-    return round(minted / (lost * FARM_MINT_SHARE), 2) if lost > 0 else None
+def _paper_minted(basis_usd):
+    """PAPER a loss with this basis mints now, by Papertrade's curve on today's supply; None when the
+    supply cannot be read. The 1x rate: a deficit in Papertrade's LP can only raise it."""
+    try:
+        cfg = config()
+        if not cfg.get("paperToken"):
+            return None
+        supply = _uint(cfg["paperToken"], "totalSupply()") / WAD
+    except Refused:
+        return None
+    return supply * math.expm1(FARM_MINT_C * basis_usd)
+
+
+def _farm_wallet():
+    """Where a farm should run. PAPER cannot leave the wallet it is minted in, so the owner's main
+    wallet, when Butler can sign for it by itself; otherwise a wallet of its own, whose PAPER stays
+    there for good."""
+    if IN_DUTY:
+        return None, None
+    try:
+        approval = _signer().get("approval")
+    except Refused:
+        approval = None
+    if approval == "auto":
+        return "main", ("Your main wallet signs for Butler by itself, so the farm runs there and its PAPER lands "
+                        "with your other PAPER. Register the key (`setup`) and deposit from chat first.")
+    return "own", ("Butler cannot sign for your main wallet by itself, so a farm there would stop at its first "
+                   "open. It can run on a wallet of its own instead, but PAPER cannot be moved between wallets: "
+                   "the PAPER it mints stays in that wallet for good (it can be staked there).")
 
 
 def farm_quote(owner, market, margin, leverage, move_pct, budget):
@@ -2066,8 +2196,9 @@ def farm_quote(owner, market, margin, leverage, move_pct, budget):
     # it, so the whole budget runs only on the cycle's hold plus the budget.
     funds = round(uses + budget, 2)
     available = holdings(owner, None, {x["id"]: x for x in mk["markets"]}, mids)["availableUsd"]
-    rate = _farm_paper_rate(owner)
-    paper = loss * FARM_MINT_SHARE * rate if rate else None
+    paper = _paper_minted(loss * FARM_MINT_SHARE)
+    rate = round(paper / (loss * FARM_MINT_SHARE), 2) if paper else None
+    farm_wallet, farm_wallet_why = _farm_wallet()
     safe = int(1 / (move + FARM_MAINTENANCE + FARM_QUEUE_ROOM))
     cycles = int(budget // cost)
     mid = float(mids.get(m["symbol"], 0) or 0)
@@ -2090,9 +2221,8 @@ def farm_quote(owner, market, margin, leverage, move_pct, budget):
         warnings.append(f"Only about {fit} of the {cycles} cycles fit in your ${available:,.2f}: the farm stops once "
                         f"a cycle's ${uses:,.2f} no longer fits. Deposit at least ${plan['sendAtLeastUsd']:g} first "
                         f"to run the whole budget (a farm on its own wallet: fund it with {_money(funds)}).")
-    if rate is None:
-        warnings.append("PAPER per cycle is unknown until this account has closed a losing position: "
-                        "Papertrade does not publish its mint rate.")
+    if paper is None:
+        warnings.append("PAPER's supply could not be read, so the PAPER a cycle mints is unknown right now.")
     return {
         "market": m["symbol"], "marginPerLegUsd": margin, "leverage": leverage, "movePct": move_pct,
         "budgetUsd": budget, "notionalPerLegUsd": round(notional, 2), "cycleHoldsUsd": round(uses, 2),
@@ -2106,7 +2236,7 @@ def farm_quote(owner, market, margin, leverage, move_pct, budget):
         "exitDownPrice": round(mid * (1 - move), 2) if mid else None,
         "wipedOutAtMovePct": round(wipeout * 100, 2), "safeLeverage": safe,
         "summary": (f"Each cycle costs {_money(cost)} for {round(paper):,} PAPER." if paper else
-                    f"Each cycle costs {_money(cost)}; the PAPER it mints is unknown until your first losing close."),
+                    f"Each cycle costs {_money(cost)}; the PAPER it mints could not be read right now."),
         "breakEvenUsdPerPaper": round(cost / paper, 5) if paper else None,
         "breakEven": (f"It is worth it only if PAPER is worth more than {cost / paper * 100:.2f} cents to you. "
                       "This buys PAPER with fees; it is not a return, and I can't tell you what PAPER is worth."
@@ -2117,6 +2247,9 @@ def farm_quote(owner, market, margin, leverage, move_pct, budget):
                     "your budget. Papertrade's queue can hold a close for minutes, so this can happen even after "
                     "the farm has sent it."),
         "warnings": warnings,
+        "paperNote": ("PAPER per cycle is Papertrade's own rule on today's supply. While Papertrade's pool is in "
+                      "deficit a loss can mint up to 5x more; it never mints less."),
+        "farmWallet": farm_wallet, "farmWalletWhy": farm_wallet_why,
     }
 
 
@@ -2143,6 +2276,13 @@ def main(argv):
         o.add_argument("--leverage", required=True)
         if name == "open":
             o.add_argument("--key", required=True)
+    op = owned("open-pair")
+    op.add_argument("--market", required=True)
+    op.add_argument("--margin", required=True, help="USD of margin on each leg")
+    op.add_argument("--leverage", required=True)
+    op.add_argument("--first", choices=["long", "short"], default="long",
+                    help="the leg sent first: the side with less room under Papertrade's cap")
+    op.add_argument("--key", required=True)
     c = owned("close")
     c.add_argument("--ids", help="comma-separated position ids, at most 12")
     c.add_argument("--market")
@@ -2209,6 +2349,8 @@ def _run(a, owner):
         return staking(owner)
     if a.cmd == "quote":
         return quote(owner, a.market, a.side, a.margin, a.leverage)[0]
+    if a.cmd == "open-pair":
+        return open_pair_prepare(owner, a.market, a.margin, a.leverage, a.first, a.key)
     if a.cmd == "open":
         return open_prepare(owner, a.market, a.side, a.margin, a.leverage, a.key)
     if a.cmd == "close":

@@ -65,6 +65,21 @@ on their own wallets, the Platforms tab and teardown.
   and reads the app only when they fail, past the nested block.
   Its cache is `config-v2.json`, not 1.x's `config.json`: a 1.x farm still running rewrites that
   one without staking, and an updated Butler would have kept reading it.
+- **Farms run on the main wallet.** PAPER cannot be moved between wallets (Papertrade's docs), so a
+  farm on a wallet of its own would strand its PAPER there for good. `farm-quote` answers
+  `farmWallet`: `main` when Butler signs for the main wallet by itself, and the farm is filed there
+  with no funding card (key and deposit from chat first); `own` otherwise, offered only with that
+  warning. Measured: a main-wallet farm ran 5 cycles hands-free and minted 100.5 PAPER into the main
+  wallet for $0.52.
+- **PAPER per cycle is Papertrade's own curve.** Since contract set 2 (2026-10-21) a loss with basis g
+  mints supply × (e^(c·g) − 1). `farm-quote` computes it from today's supply and the documented c
+  (10.58 PAPER per $1 on 2026-12-04, matching live mints exactly) instead of the owner's own past
+  losses, so it is never unknown and never from the old rule. A deficit in Papertrade's pool can
+  raise it up to 5×; the quote says so.
+- **A farm cycle's legs open together.** The farm sent its long and its short as two opens, each
+  waiting to land, so they opened about 37 seconds apart at different prices and the losing leg often
+  lost (and minted) far less than quoted. `open-pair` puts both on one card and posts them back to
+  back.
 - `markets` gives each market's `markPrice`. `quote` warns when the side's open-interest room is
   smaller than the position. Papertrade's minimum position is read from `markets` (it is $500
   today), never written into the docs.

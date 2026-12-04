@@ -22,6 +22,7 @@ owner. Exit `2`: the command line was wrong.
 | `deposit --amount N [--target N] --key K` | the same checks, then the `card` line: one `acp trade` from Base to the deposit address on Hyperliquid (1337) |
 | `quote --market M --side S --margin N --leverage N` | every check an open makes, signing nothing: `positionUsd`, `wipedOutAtMovePct`, `wipedOutNearPrice` (about), `markPrice`, `badCase` (the sentence to say), `warnings` |
 | `open ... --key K` | the same checks, then the card for the open |
+| `open-pair --market M --margin N --leverage N [--first long|short] --key K` | a farm cycle: one card for a long and a short of the same size, which `confirm` sends back to back so both take the same price. The first leg refused opens nothing; the second refused leaves the first open and says so (`refused`) |
 | `close (--ids A,B | --market M | --all) --key K` | the card to close up to 12 positions |
 | `withdraw (--amount N | --all) --key K` | the card for a withdrawal to the wallet's own Hyperliquid account. `--all`: everything free, to USDC's last unit, less any activation fee |
 | `staking` | PAPER in the wallet and staked, rewards to claim, the minimum stake, and `stakeNote` / `unstakeNote` / `claimNote` (`references/staking.md`) |
@@ -31,7 +32,7 @@ owner. Exit `2`: the command line was wrong.
 | `intents [--intent ID]` | Papertrade's queue for the wallet |
 | `history [--limit N]` | closed positions, newest first, with Papertrade's own `pnlUsd` and a `summary` (`references/account.md`) |
 | `cashflows [--limit N]` | deposits and withdrawals with their `status`; a withdrawal is done at `settled` |
-| `farm-quote --market M --margin N --leverage N --move PCT --budget N` | the farm ticket (`references/farm.md`), signing nothing |
+| `farm-quote --market M --margin N --leverage N --move PCT --budget N` | the farm ticket (`references/farm.md`), signing nothing: a cycle's cost, the PAPER it mints by Papertrade's own curve on today's supply, and `farmWallet`, where the farm should run |
 | `ready --need N [--deposit N] --key K` | a duty's setup, one step a run (`references/duty.md`) |
 | `config [--refresh]` | Papertrade's contract addresses, checked on-chain |
 

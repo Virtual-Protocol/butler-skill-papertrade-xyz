@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import time
 import unittest
@@ -192,6 +193,43 @@ class OpenClose(Base):
         self.assertEqual(code, 1)
         self.assertIn("already used", out["error"]["message"])
 
+    def test_open_pair_sends_both_legs_together_on_one_card(self):
+        self.net.balance = 100 * fakes.WAD
+        code, prepared = run("open-pair", "--market", "BTC", "--margin", "10", "--leverage", "50", "--first", "short",
+                             "--key", "t:pair")
+        self.assertEqual(code, 0, prepared)
+        with open(prepared["typedDataFile"]) as f:
+            self.assertEqual(json.load(f)["message"]["summary"], "Open BTC long + short · $10.00 each at 50x")
+        self.assertEqual(self.net.posted, [])
+        code, out = run("confirm", "--key", "t:pair", "--signature", approve(prepared))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["landed"])
+        self.assertEqual([b["signed"]["isLong"] for b in self.net.posted], [False, True])
+        self.assertEqual(sorted(p[5] for p in self.net.positions.values()), [False, True])
+        self.assertEqual(len(out["legs"]), 2)
+
+    def test_open_pair_second_leg_refused_keeps_the_first(self):
+        self.net.balance = 100 * fakes.WAD
+        _, prepared = run("open-pair", "--market", "BTC", "--margin", "10", "--leverage", "50", "--key", "t:pair")
+        real = self.net.intents
+
+        def second_full(body):
+            if body["signed"]["isLong"] is False:
+                return 409, json.dumps({"code": "admission_rejected", "reason": "openInterest"})
+            return real(body)
+        self.net.intents = second_full
+        code, out = run("confirm", "--key", "t:pair", "--signature", approve(prepared))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["refused"]["side"], "short")
+        self.assertIn("openInterest", out["refused"]["why"])
+        self.assertEqual(len(self.net.positions), 1)
+
+    def test_open_pair_needs_both_margins(self):
+        self.net.balance = 15 * fakes.WAD
+        code, out = run("open-pair", "--market", "BTC", "--margin", "10", "--leverage", "50", "--key", "t:pair")
+        self.assertEqual(code, 1)
+        self.assertIn("two legs need $20", out["error"]["message"])
+
     def test_close_by_market(self):
         _, prepared = run("open", "--market", "BTC", "--side", "short", "--margin", "20", "--leverage", "100",
                           "--key", "t:open")
@@ -293,6 +331,30 @@ class Staking(Base):
         code, out = run("confirm", "--key", "t:s", "--signature", approve(prepared))
         self.assertEqual(code, 0, out)
         self.assertEqual(self.net.posted[-1]["action"], "paperStake")
+
+
+class FarmQuote(Base):
+    ARGS = ("farm-quote", "--market", "BTC", "--margin", "10", "--leverage", "50", "--move", "0.5", "--budget", "5")
+
+    def test_paper_is_papertrades_rule_on_todays_supply(self):
+        code, q = run(*self.ARGS)
+        self.assertEqual(code, 0, q)
+        basis = 0.005 * 500 * pt.FARM_MINT_SHARE
+        expected = 9_608_039_445 * math.expm1(pt.FARM_MINT_C * basis)
+        self.assertEqual(q["paperPerCycle"], round(expected))
+        self.assertAlmostEqual(q["paperPerUsdLost"], 10.58, places=2)
+        self.assertNotIn("unknown", q["summary"])
+        self.assertIn("up to 5x", q["paperNote"])
+
+    def test_farm_runs_on_the_main_wallet_when_it_signs_by_itself(self):
+        q = run(*self.ARGS)[1]
+        self.assertEqual(q["farmWallet"], "main")
+
+    def test_otherwise_its_own_wallet_with_the_paper_warning(self):
+        self.butler.auto = False
+        q = run(*self.ARGS)[1]
+        self.assertEqual(q["farmWallet"], "own")
+        self.assertIn("stays in that wallet for good", q["farmWalletWhy"])
 
 
 class Duty(Base):

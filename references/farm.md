@@ -61,9 +61,14 @@ python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts/papertrade.py" 
 ```
 
 Quote only once every field has their value. A refusal is said as written, and the ticket
-shown again with that field marked for them to change. The farm runs on its own wallet and is
-funded by its own funding card, so the owner's `availableUsd` does not limit it: `farmNeedsUsd`
-is what that card funds.
+shown again with that field marked for them to change. `farmNeedsUsd` is what the farm needs
+available at Papertrade.
+
+**Where it runs is `farmWallet`.** PAPER cannot be moved between wallets: it stays where it is
+minted. `main`: the farm runs on their main wallet, and its PAPER lands with their other PAPER.
+`own`: a farm on the main wallet would stop at its first open, because Butler cannot sign for it
+by itself; say `farmWalletWhy` word for word and offer a wallet of its own only if they still want
+it, knowing its PAPER stays there for good.
 Otherwise say, from its fields only:
 
 > **{badCase}**
@@ -76,19 +81,21 @@ Otherwise say, from its fields only:
 > until that is spent or you say "stop farming", and stops by itself if BTC moves 1%
 > inside a minute. Each cycle holds {cycleHoldsUsd} while it runs. Start it?
 
-Say each of `warnings` after it, word for word. When `paperPerCycle` is null, say the
-summary as written and skip the PAPER figures. Their yes, after you said the bad case, is
+Say each of `warnings` after it, word for word, then `paperNote`. When `paperPerCycle` is null,
+say the summary as written and skip the PAPER figures. Their yes, after you said the bad case, is
 their yes to every leg the farm opens: a duty asks no one before it opens.
 
 ## Filing it
 
-1. Check again that no farm runs on that market. Then file it from the `papertrade-farm` template
+**On the main wallet** (`farmWallet: "main"`, the default):
+
+1. The key must be `ready` (`SKILL.md` step 1, `setup` if not), and `availableUsd` at least
+   `farmNeedsUsd`: deposit the gap first (`SKILL.md` step 3, `--target` set to `farmNeedsUsd`).
+2. Check again that no farm runs on that market. Then file it from the `papertrade-farm` template
    as `recipe_search` gives it (`duty_create` with `recipe`), **never with `code`**: the template is
    the whole program and words its own status line. Send only:
    - `recipe`: the `papertrade-farm` ref `recipe_search` gave;
-   - its own new wallet (`"wallet": "new"`), `"autoExecute": true`, and a funding card
-     (`fundUsdc`) of `farmNeedsUsd` plus 2 USDC (the bridge's fee and Papertrade's one-time 1 USDC
-     to open the deposit address);
+   - **no wallet of its own** and no funding card, with `"autoExecute": true`;
    - a `timer` trigger every 60 seconds;
    - `params`: `PAPERTRADE_SCRIPTS` (what `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"`
      prints), `MARKET`, `MARGIN_USD`, `LEVERAGE`, `MOVE_PCT` and `BUDGET_USD`, as numbers, exactly
@@ -97,15 +104,17 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
 
    A refusal names the setting or field it wants: fix that one and send again. Never switch to
    writing the code yourself.
-2. Tell them the two cards they will see: the funding card, then the deposit card that moves the
-   money into Papertrade (it delivers to Papertrade's deposit address, not their wallet: expected).
-   After that the farm registers its own key by itself and asks nothing more. Say too that each
-   cycle lands in its thread with what it cost and minted, that the PAPER it mints stays in the
-   farm's own wallet, and that "stop farming" ends it.
+3. Tell them it is running with no cards, that each cycle lands in its thread with what it cost
+   and minted, that the PAPER lands in their main wallet, and that "stop farming" ends it. It trades
+   their own Papertrade account: deleting it closes nothing there.
 
-To farm into the owner's main wallet instead (they want the PAPER there), file it with no wallet of
-its own, only on their word (`references/duty.md`, On the main wallet): register the key from chat
-first (`setup`), fund the account from chat (`SKILL.md` step 3), and no funding card.
+**On a wallet of its own** (`farmWallet: "own"`, and only after they heard `farmWalletWhy`): file it
+as above but with its own new wallet (`"wallet": "new"`) and a funding card (`fundUsdc`) of
+`farmNeedsUsd` plus 2 USDC (the bridge's fee and Papertrade's one-time 1 USDC to open the deposit
+address). Tell them the two cards they will see: the funding card, then the deposit card that moves
+the money into Papertrade (it delivers to Papertrade's deposit address, not their wallet: expected).
+After those the farm registers its own key and asks nothing more. Its PAPER stays in that wallet
+for good; deleting the duty brings the USDC home, never the PAPER.
 
 ## While it runs
 

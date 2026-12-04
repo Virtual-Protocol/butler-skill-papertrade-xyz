@@ -384,11 +384,25 @@ def farm(acct):
     bevo.state.pop("oi_full", None)
     bevo.state["opening"] = list(open_by_id)
     bevo.state["sent_at"] = time.time()
-    base = ["--market", MARKET, "--margin", plain(MARGIN), "--leverage", str(int(LEVERAGE))]
-    for side in sorted(room, key=room.get):
-        if not request("open %s" % side, "open", *base, "--side", side, "--key", key_for("open")):
-            bevo.log("%s refused; the rest are closed once they show" % side)
-            break
+    # Both legs on one card, sent back to back so they take the same price; the tighter side first,
+    # so a refusal of that one leaves nothing open.
+    first = min(room, key=room.get)
+    got, why = pt("open-pair", "--market", MARKET, "--margin", plain(MARGIN), "--leverage", str(int(LEVERAGE)),
+                  "--first", first, "--key", key_for("open"))
+    if got is not None and got.get("needsApproval"):
+        bevo.state["finished"] = True
+        bevo.done("needs_auto")
+        return
+    if got is None:
+        bevo.log("open pair: %s" % why)
+        if why and "openInterest" in why:
+            bevo.state["oi_full"] = True
+    else:
+        refused = got.get("refused") or {}
+        bevo.log("open pair: accepted %s%s" % (", ".join(got.get("intentIds") or []),
+                                                "; %s refused: %s" % (refused["side"], refused["why"]) if refused else ""))
+        if "openInterest" in str(refused.get("why") or ""):
+            bevo.state["oi_full"] = True
     bevo.status("opening", cycle=cycles + 1, paper=round(paper))
 
 

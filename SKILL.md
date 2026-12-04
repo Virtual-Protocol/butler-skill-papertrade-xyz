@@ -163,7 +163,8 @@ when `recipe_search` finds it, no code. Farming PAPER: the `papertrade-farm` tem
 (`references/farm.md`). `PAPERTRADE_SCRIPTS` is what
 `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/scripts"` prints. Any other Papertrade duty:
 read `references/duty.md` first. Its own new wallet and `"autoExecute": true`, on the owner's yes to
-its rules; then no cards.
+its rules; then no cards. A farm is the exception: PAPER cannot leave the wallet it is minted in, so
+it runs on the main wallet when `farm-quote` says `farmWallet: "main"`.
 
 ## Idempotency and retries
 

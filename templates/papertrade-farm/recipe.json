@@ -1,6 +1,6 @@
 {
   "id": "papertrade-farm",
-  "description": "Farm PAPER on Papertrade from the duty's own wallet: hold a long and a short, close both on a set price move, repeat until a loss budget is spent.",
+  "description": "Farm PAPER on Papertrade: hold a long and a short, close both on a set move, repeat until a loss budget is spent. Runs on the main wallet when Butler signs for it, so PAPER lands there.",
   "keywords": [
     "papertrade",
     "paper",
@@ -126,7 +126,7 @@
       "push": "Farm waiting for room"
     },
     "stopped_asked": {
-      "text": "Farm stopped as you asked · {cycles} cycles · {paper} PAPER minted · ${spent} of your ${BUDGET_USD} budget spent · delete this duty to bring the money home",
+      "text": "Farm stopped as you asked · {cycles} cycles · {paper} PAPER minted · ${spent} of your ${BUDGET_USD} budget spent",
       "push": "Farm stopped"
     },
     "stopped_spike": {
@@ -138,7 +138,7 @@
       "push": "Farm stopped"
     },
     "stopped_budget": {
-      "text": "Farm done: ${spent} of your ${BUDGET_USD} budget is spent · {cycles} cycles · {paper} PAPER minted · delete this duty to bring the money home",
+      "text": "Farm done: ${spent} of your ${BUDGET_USD} budget is spent · {cycles} cycles · {paper} PAPER minted",
       "push": "Farm done"
     },
     "stopped_funds": {

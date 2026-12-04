@@ -282,7 +282,7 @@ class Env:
                        "_vault", "refresh_platforms", "IN_DUTY", "ON_MAIN", "LAND_WAIT_S", "LAND_POLL_S")}
         home = self.tmp.name
         pt.HOME = home
-        for name, file in (("CONFIG_FILE", "config.json"), ("LOCK_FILE", ".lock"), ("NONCE_FILE", "nonce.json"),
+        for name, file in (("CONFIG_FILE", "config-v2.json"), ("LOCK_FILE", ".lock"), ("NONCE_FILE", "nonce.json"),
                            ("PAPER_NONCE_FILE", "paper-nonce.json"), ("INTENTS_FILE", "intents.json"),
                            ("FLOWS_FILE", "flows.json"), ("READY_FILE", "ready.json"),
                            ("OLD_KEY_FILE", "session-key.json"), ("SIGNER_FILE", "signer.json")):

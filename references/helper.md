@@ -64,7 +64,7 @@ In a duty whose wallet signs by itself, the helper signs and confirms at once, w
 | File | Holds |
 | --- | --- |
 | the vault, `papertrade.<wallet>` | the session key (`references/session-key.md`) |
-| `~/.papertrade/config.json` | Papertrade's contract addresses, checked on-chain, for a day |
+| `~/.papertrade/config-v2.json` | Papertrade's contract addresses, checked on-chain, for a day |
 | `~/.papertrade/pending-*.json` | an action waiting for its card's signature, and once sent, the exact signed request |
 | `~/.papertrade/intents.json` | what each key sent, for `intent --key` and a `confirm` run again |
 | `~/.papertrade/nonce.json`, `paper-nonce.json` | the last nonces handed out, so two cards never share one |

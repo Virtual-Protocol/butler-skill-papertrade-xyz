@@ -40,7 +40,8 @@ API = os.environ.get("PAPERTRADE_API") or "https://exchange.papertrade.xyz"
 RPC = os.environ.get("PAPERTRADE_RPC") or "https://rpc.hyperliquid.xyz/evm"
 HL_INFO = os.environ.get("PAPERTRADE_HL_INFO") or "https://api.hyperliquid.xyz/info"
 HOME = os.environ.get("PAPERTRADE_HOME") or os.path.join(os.path.expanduser("~"), ".papertrade")
-CONFIG_FILE = os.path.join(HOME, "config.json")
+# Not 1.x's config.json: a 1.x helper still running in a duty rewrites that one without PAPER staking.
+CONFIG_FILE = os.path.join(HOME, "config-v2.json")
 LOCK_FILE = os.path.join(HOME, ".lock")
 NONCE_FILE = os.path.join(HOME, "nonce.json")
 PAPER_NONCE_FILE = os.path.join(HOME, "paper-nonce.json")

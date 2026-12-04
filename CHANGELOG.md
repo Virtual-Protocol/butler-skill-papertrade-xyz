@@ -59,6 +59,8 @@ on their own wallets, the Platforms tab and teardown.
   contracts block, and 1.x looked for PAPER's addresses only up to the first `}`, so every staking
   command answered "staking is unavailable". The helper now checks pinned addresses on-chain first
   and reads the app only when they fail, past the nested block.
+  Its cache is `config-v2.json`, not 1.x's `config.json`: a 1.x farm still running rewrites that
+  one without staking, and an updated Butler would have kept reading it.
 - `markets` gives each market's `markPrice`. `quote` warns when the side's open-interest room is
   smaller than the position. Papertrade's minimum position is read from `markets` (it is $500
   today), never written into the docs.

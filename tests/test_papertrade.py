@@ -362,6 +362,16 @@ class Config(Base):
         self.assertEqual(cfg["paperStaking"], pt.PINNED["paperStaking"])
         self.assertIsNone(cfg["paperProblem"])
 
+    def test_a_1x_config_cache_is_never_read(self):
+        # 1.x wrote config.json with PAPER staking missing, and a 1.x duty may still rewrite it.
+        import time as _t
+        with open(os.path.join(pt.HOME, "config.json"), "w") as f:
+            json.dump({"exchange": pt.PINNED["exchange"], "sessionKeyManager": fakes.MANAGER, "chainId": 999,
+                       "paperStaking": None, "paperProblem": "could not find PAPER staking's address",
+                       "verifiedAt": int(_t.time())}, f)
+        self.assertEqual(pt.config()["paperStaking"], pt.PINNED["paperStaking"])
+        self.assertEqual(os.path.basename(self.env.saved["CONFIG_FILE"]), "config-v2.json")
+
     def test_scrape_reads_past_the_nested_block(self):
         js = ("x={contracts:{exchange:`0x6cd5661646289fb6e65ea5c032310fded797d0a2`,exchangeNext:{implementation:"
               "`0x0a44049dbbb6b4762a6ba37aa0f7548c0b4a3723`,aliases:[{implementation:`0x476bf18161bc5d5ef6b64fa58d2563883eb3fc50`}]},"

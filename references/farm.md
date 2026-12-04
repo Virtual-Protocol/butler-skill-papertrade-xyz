@@ -97,10 +97,11 @@ their yes to every leg the farm opens: a duty asks no one before it opens.
 
    A refusal names the setting or field it wants: fix that one and send again. Never switch to
    writing the code yourself.
-2. Tell them the one card they will see (the funding card), that the farm moves the money to
-   Papertrade and registers its own key by itself (Butler may ask them to approve the deposit
-   once), that each cycle lands in its thread with what it cost and minted, that the PAPER it mints
-   stays in the farm's own wallet, and that "stop farming" ends it.
+2. Tell them the two cards they will see: the funding card, then the deposit card that moves the
+   money into Papertrade (it delivers to Papertrade's deposit address, not their wallet: expected).
+   After that the farm registers its own key by itself and asks nothing more. Say too that each
+   cycle lands in its thread with what it cost and minted, that the PAPER it mints stays in the
+   farm's own wallet, and that "stop farming" ends it.
 
 To farm into the owner's main wallet instead (they want the PAPER there), file it with no wallet of
 its own, only on their word (`references/duty.md`, On the main wallet): register the key from chat

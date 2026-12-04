@@ -14,8 +14,9 @@ funding card, not on the first tick.
   deposit address once, waits for Papertrade's credit (a few minutes), then has the duty wallet
   register Butler's session key (opens and closes only, never a withdrawal; no card in a duty filed
   with `"autoExecute": true`). Papertrade takes no key before the first deposit, so the deposit
-  comes first. The deposit names Papertrade's address, so Butler may ask the owner to approve it
-  once (`deposit_card`); it never deposits a second time.
+  comes first. Butler always asks the owner to approve the deposit, because it sends to
+  Papertrade's deposit address, not the duty's own wallet: the status reads `deposit_card` until
+  they do. That is the second and last card; it never deposits a second time.
 - **Entry.** `ENTRY: now` opens at once. `below` waits until Papertrade's price (Hyperliquid's mid)
   is at or under `ENTRY_PRICE`, `above` until it is at or over it.
 - **Open.** One `open` with `MARKET`, `SIDE`, `MARGIN_USD` and `LEVERAGE`, signed with the session

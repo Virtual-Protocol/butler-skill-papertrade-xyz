@@ -33,8 +33,12 @@ on their own wallets, the Platforms tab and teardown.
   signed at once. `ready --need --key` is a duty's setup, one step a run: one bridge of the funding
   card's USDC to the wallet's Papertrade deposit address, the wait for the credit, then the wallet
   registers its own session key (and registers it again before it expires). Its send keys carry
-  the wallet, so two duties never share one. The deposit names Papertrade's address, which Butler
-  may turn into one owner card: a HyperCore send from a duty wallet is not signable today.
+  the wallet, so two duties never share one. The deposit is always an owner card, the second after
+  the funding card (measured: "this delivers to <deposit address>, not your wallet"): Butler signs no
+  Hyperliquid transfer a skill asks for, so it cannot be a hands-free send from the duty wallet.
+- **Deleting a duty brings the money home.** `venue.py withdraw` sends the cash to the duty wallet's
+  own Hyperliquid account, and Butler's sweep of the freed wallet moves it to the owner's wallet with
+  no card (measured: about 20 seconds after the delete).
 - **The Platforms tab.** `scripts/portfolio.py` (`metadata.butler.portfolio`, icon
   `assets/icon.png`) reads a wallet's Papertrade account for Butler's sync: free USDC, positions at
   Hyperliquid's mid, and USDC still waiting at the deposit address; `valueUsd` is the equity. It

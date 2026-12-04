@@ -16,7 +16,9 @@ most it is funded with. Butler does not choose any of these. Then say, before th
 
 - the duty's wallet gets its own Papertrade account, and its own session key that the wallet
   registers (opens and closes only, never a withdrawal);
-- the deposit names Papertrade's deposit address, so Butler may ask them to approve it once;
+- they approve two cards: the funding card, then the deposit into Papertrade, which Butler always
+  asks for because it sends to Papertrade's deposit address, not the duty's own wallet; after those
+  two, nothing else asks;
 - the bad case in dollars (`badCase` from `quote`), and that Papertrade keeps no stop orders: the
   duty checks once a minute, and at high leverage a fast move can wipe a position out before a check
   sees it.
@@ -31,9 +33,11 @@ itself**: without it the key's registration and every open wait on a card.
 
 Size the funding card for the margin of every position the duty may hold at once, plus 2 USDC (the
 bridge's fee and Papertrade's one-time 1 USDC to open the deposit address), and never under 12 USDC:
-Papertrade credits nothing under 10. Tell the owner which card they will see before it is filed, and
-that the duty starts the moment they approve it: it moves the money to Papertrade, waits for the
-credit (a few minutes), registers its key, then trades.
+Papertrade credits nothing under 10. Tell the owner the two cards they will see before it is filed:
+the funding card, and a few seconds after they approve it, the deposit card (`acp trade` to the
+Papertrade deposit address, shown as delivering to an address that is not their wallet: that is
+expected). Once both are approved the duty waits for the credit (a few minutes), registers its key by
+itself, then trades with no more cards.
 
 ## On the main wallet
 
@@ -83,6 +87,7 @@ before, or ask `intent --key`. A position never closes itself except by a wipe-o
 ## When it is deleted
 
 Butler empties the duty's Papertrade account (`scripts/venue.py`): it closes every position with the
-session key, then the duty's wallet withdraws the free USDC to its own Hyperliquid account. Under
-Papertrade's 10 USDC minimum, the rest stays and is listed. PAPER the duty minted stays in its wallet
-and is listed too.
+session key, then the duty's wallet withdraws the free USDC to its own Hyperliquid account, the only
+place Papertrade pays out to. Butler's sweep of the freed wallet then moves it to the owner's wallet
+with no card, within a minute: the money comes all the way home. Under Papertrade's 10 USDC minimum,
+the rest stays and is listed. PAPER the duty minted stays in its wallet and is listed too.

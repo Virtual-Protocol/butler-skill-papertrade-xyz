@@ -13,8 +13,9 @@ funding card, not on the first tick.
 - **Ready.** The helper's `ready` moves `DEPOSIT_USD` (two legs' margin plus the budget by default)
   from the wallet's funding-card USDC on Base to its Papertrade deposit address once, waits for the
   credit, then has the duty wallet register Butler's session key (opens and closes only; no card in
-  a duty filed with `"autoExecute": true`). The deposit names Papertrade's address, so Butler may
-  ask the owner to approve it once (`deposit_card`).
+  a duty filed with `"autoExecute": true`). Butler always asks the owner to approve the deposit,
+  because it sends to Papertrade's deposit address, not the duty's own wallet: the status reads
+  `deposit_card` until they do, and it is the last card.
 - **Cycles.** Opens both legs when both sides have room under Papertrade's open-interest cap, the
   tighter side first; closes both once the price is `MOVE_PCT` from their average entry, or the
   rest at once when one leg is wiped out. Each closed cycle lands in the duty's thread with its

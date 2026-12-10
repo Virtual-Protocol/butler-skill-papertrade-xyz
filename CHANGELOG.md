@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **SKILL.md is the index.** The step-by-step detail moved to `references/trade.md`, the failure table to `references/failures.md` and the retry rules to `references/retries.md`; the body keeps every money rule and names each reference by trigger.
+
 - **One close-out view, shared by `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level
   `closeOut` (`freeUsd`, `inTransitUsd`, `positions` with size, fair price, the book's close price, entry
   price and `closable`, `orders`, `held`, `holdUntil`) to a `done` answer, and `knownAccount: true` to an

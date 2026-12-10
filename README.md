@@ -22,6 +22,11 @@ Three things shape how it works:
 
 ## Money in transit
 
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit (Base USDC to the wallet's Papertrade deposit address on Hyperliquid's ledger) | `acp trade --chain-out 1337 --recipient <deposit address>`, filed by `papertrade.py deposit` as a card the owner approves, or sent by `papertrade.py ready` (`scripts/papertrade.py` `_deposit_trade`); a duty's own run sends it through `ready` every tick until the account holds enough | a few minutes to bridge and be credited; Papertrade credits only once 10 USDC has arrived in all | `deposit_state` reads the USDC still at the deposit address (counted in `inTransitUsd`) and `account` / `cashflows` show the credit; `ready` also polls the trade's ledger state and reports `crediting`, then `short` after 30 minutes |
+| Withdrawal (Papertrade balance to the wallet's own Hyperliquid account) | `papertrade.py withdraw` files a `WithdrawToCore` signature, `confirm` posts it to Papertrade; in a duty the wallet signs by itself (`bevo-wallet sign-typed-data --auto-execute`), and `venue.py withdraw` does the same at teardown | within minutes of Papertrade accepting it | `cashflows` shows the withdrawal `settled` or `failed`; any other state is counted in `inTransitUsd` until then |
+
 A deposit that has left the wallet is not lost, and it is not yet Papertrade's balance: USDC waiting
 at the wallet's deposit address to be credited, and a withdrawal Papertrade has accepted that has not
 landed in the Hyperliquid account. Both are `inTransitUsd` in the close-out view, so a delete waits

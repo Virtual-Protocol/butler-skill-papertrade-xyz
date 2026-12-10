@@ -172,18 +172,18 @@ class Venue(unittest.TestCase):
         self.assertEqual(v("long", 0.01, 100, 0.0), (True, None))
         self.assertEqual(v("long", 0.011, 100, 0.0), (False, "price_too_far"))
         self.assertEqual(v("long", 1, 100, 120.0), (True, None))
+        self.assertEqual(v("long", 1, 100, 100.0), (True, None))
         self.assertEqual(v("long", 1, 100, None), (False, "no_counterparty"))
         self.assertEqual(v("long", 1, None, 99.0), (False, "price_too_far"))
 
-    def test_withdraw_all_keeps_a_position_priced_too_far_and_still_sends_the_cash(self):
+    def test_withdraw_all_closes_whatever_the_thin_book_looks_like(self):
         fakes.register(self.env, DUTY)
         self.net.balance = 30 * fakes.WAD
         self._long(4)
-        self.net.books["BTC"] = (80000.0, 100001.0)
+        self.net.books["BTC"] = (80000.0, 130000.0)
         out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
-        self.assertEqual([k["reason"] for k in out["kept"]], ["price_too_far"])
-        self.assertEqual(out["moved"], [])
-        self.assertEqual([b["action"] for b in self.net.posted], ["withdrawToCore"])
+        self.assertEqual([m["key"] for m in out["moved"]], ["4"])
+        self.assertEqual(out["kept"], [])
 
     def test_withdraw_all_keeps_a_position_with_no_counterparty(self):
         fakes.register(self.env, DUTY)
@@ -192,13 +192,14 @@ class Venue(unittest.TestCase):
         self.net.books["BTC"] = (0, 100001.0)
         out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
         self.assertEqual(out["kept"][0]["reason"], "no_counterparty")
-        self.assertNotIn("closePositions", [b["action"] for b in self.net.posted])
+        self.assertEqual(self.net.posted, [])
+        self.assertEqual(out["pending"][0]["key"], "cash")
+        self.assertEqual(out["pending"][0]["title"], venue.CASH_WAITS)
 
     def test_withdraw_all_closes_a_position_within_the_dollar_allowance(self):
         fakes.register(self.env, DUTY)
         self.net.balance = 30 * fakes.WAD
         self.net.positions[4] = (0, 1000000, 10 * fakes.WAD, 1, int(time.time()), True)
-        self.net.books["BTC"] = (99990.0, 100001.0)
         out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
         self.assertEqual([m["key"] for m in out["moved"]], ["4"])
         self.assertEqual(out["kept"], [])

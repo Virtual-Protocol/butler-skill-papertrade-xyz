@@ -29,6 +29,7 @@ ROWS_MAX = 200
 # The Butler kills a venue command at 120 s; what is not done by then is done on the next run.
 BUDGET = 90
 CASH_TITLE = "USDC to this wallet's Hyperliquid account"
+CASH_WAITS = "cash comes out once every position is closed"
 DUST_TITLE = "Papertrade balance under its 10 USDC withdrawal minimum"
 # A withdrawal in any other state may still be on its way, so it counts as in transit.
 SETTLED = ("settled", "failed")
@@ -73,24 +74,18 @@ def _unused(address):
         return False, None
 
 
-def _top_of_book(coin):
+def _two_sided(coin):
     try:
         status, text = pt._http(pt.HL_INFO, {"type": "l2Book", "coin": coin})
         levels = json.loads(text)["levels"] if status == 200 else None
-    except (pt.Refused, ValueError, KeyError, TypeError):
-        return None, None
-
-    def top(side):
-        try:
-            return float(levels[side][0]["px"])
-        except (IndexError, KeyError, TypeError, ValueError):
-            return None
-    return top(0), top(1)
+        return bool(levels[0]) and bool(levels[1])
+    except (pt.Refused, ValueError, KeyError, TypeError, IndexError):
+        return False
 
 
 def close_verdict(side, size, fair, close):
-    """Whether closing the whole position is acceptable: what the book costs against fair value is at
-    most 10% of the position's fair value, or at most $1. Returns (closable, kept reason or None)."""
+    """Whether closing the whole position is acceptable: what the expected fill costs against fair value
+    is at most 10% of the position's fair value, or at most $1. Returns (closable, kept reason or None)."""
     if close is None:
         return False, "no_counterparty"
     if not fair or fair <= 0:
@@ -107,13 +102,13 @@ def position_rows(held):
     for p in held["positions"]:
         coin = p["market"]
         if coin not in books:
-            books[coin] = _top_of_book(coin)
-        bid, ask = books[coin]
+            books[coin] = _two_sided(coin)
         entry = p.get("entryPrice") or None
-        size = (p["positionUsd"] / entry) if entry else None
+        units = (p["positionUsd"] / entry) if entry else None
+        size = None if units is None else (units if p["side"] == "long" else -units)
         fair = p.get("markPrice")
-        close = bid if p["side"] == "long" else ask
-        closable, reason = close_verdict(p["side"], size or 0, fair, close) if size else (False, "price_too_far")
+        close = fair if books[coin] else None
+        closable, reason = close_verdict(p["side"], units, fair, close) if units else (False, "price_too_far")
         rows.append({"key": str(p["id"])[:120], "title": _title(p)[:200], "valueUsd": _worth(p), "size": size,
                      "fairPrice": fair, "fairSource": "mid" if fair else None, "closePrice": close,
                      "entryPrice": entry, "expiresAt": None, "closable": closable, "reason": reason, "raw": p})
@@ -186,6 +181,13 @@ def _paper_rows(address):
     return rows
 
 
+def _cash_waits(out, address):
+    free = pt.holdings(address)["availableUsd"]
+    if free >= 0.01:
+        out["pending"].append({"key": "cash", "title": CASH_WAITS, "valueUsd": _cents(free), "approvalId": None})
+    return out
+
+
 def withdraw(address, everything, now=time.time):
     mode = "all" if everything else "cash"
     out = {"venue": VENUE, "mode": mode, "moved": [], "pending": [], "kept": []}
@@ -224,9 +226,8 @@ def withdraw(address, everything, now=time.time):
         else:
             out["pending"] += [{"key": p["id"], "title": f"closing {_title(p)} (in Papertrade's queue)",
                                 "valueUsd": _worth(p), "approvalId": None} for p in batch]
-    if out["pending"]:
-        # A close still queued returns its margin later; the next run withdraws it.
-        return out
+    if everything and (out["pending"] or any(k["reason"] != "position_kept" for k in out["kept"])):
+        return _cash_waits(out, address)
 
     held = pt.holdings(address)
     fee = _fee(address)

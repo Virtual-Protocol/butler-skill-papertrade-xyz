@@ -239,5 +239,22 @@ class Farm(Base):
         self.assertEqual(r["supersedes"], ["papertrade-farm@1"])
 
 
+class LinkInstall(unittest.TestCase):
+    NAMED = __import__("re").compile(r"(references/[\w./-]+\.md|scripts/[\w./-]+\.(?:md|py|mjs))")
+
+    def test_every_script_is_named_where_a_link_install_finds_it(self):
+        seen, queue = set(), ["SKILL.md"]
+        while queue:
+            path = queue.pop()
+            if path in seen or not (ROOT / path).is_file():
+                continue
+            seen.add(path)
+            if path.endswith(".md"):
+                queue.extend(self.NAMED.findall((ROOT / path).read_text()))
+        scripts = {"scripts/" + p.name for p in (ROOT / "scripts").iterdir()
+                   if p.suffix in (".py", ".mjs") and not p.name.startswith("_")}
+        self.assertEqual(sorted(scripts - seen), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,8 @@ def guarded(do):
 
 def _known_account(address):
     try:
-        return bool(pt._deposit_issued(address))
+        flows = (pt._read_json(pt.FLOWS_FILE) or {}).get(address) or {}
+        return bool(flows.get("seen")) or bool((flows.get("expect") or {}).get("deposit"))
     except Exception:
         return False
 
@@ -107,7 +108,8 @@ def read(address, what=None):
         if view is None:
             return None
         held, pending = view["_held"], view["_pending"]
-        if not held["availableMicro"] and not held["positions"] and not pending and not view["_rows"]:
+        if not held["availableMicro"] and not held["positions"] and not pending and not view["_rows"] \
+                and not pt._deposit_issued(address):
             return None
         return to_portfolio(address, held, pending), venue.public(view)
     got = guarded(run)

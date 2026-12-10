@@ -2,16 +2,19 @@
 
 ## Unreleased
 
+## 2.1.0
+
 - **SKILL.md is the index.** The step-by-step detail moved to `references/trade.md`, the failure table to `references/failures.md` and the retry rules to `references/retries.md`; the body keeps every money rule and names each reference by trigger.
 
 - **One close-out view, shared by `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level
   `closeOut` (`freeUsd`, `inTransitUsd`, `positions` with size, fair price, the book's close price, entry
   price and `closable`, `orders`, `held`, `holdUntil`) to a `done` answer, and `knownAccount: true` to an
-  error answer when the skill has issued the wallet a deposit address. `venue.py precheck` is a thin wrapper
+  error answer when the skill knows the wallet has an account. `venue.py precheck` is a thin wrapper
   over the same function. A wallet that never used Papertrade is still one or two requests.
-- **`withdraw --all` closes only at a fair price.** A position is closed when the book's price for all of it
-  is within 10% of the mid or at most $1 over it; otherwise it is kept as `price_too_far` or
-  `no_counterparty`. The cash is withdrawn once, after every close.
+- **`withdraw --all` closes at Papertrade's own fill.** Papertrade fills at Hyperliquid's mid with no price
+  bound, so the close price is the mid; a position is kept only as `no_counterparty` when Hyperliquid has
+  no two-sided quote (or `price_too_far` past 10% / $1). The cash is withdrawn once, only after every
+  position is closed; until then it is reported as pending.
 
 - **A wallet that never used Papertrade is checked in two requests, not 21.** `venue.py precheck` and
   `portfolio.py` first read the account's cashflows and its Exchange balance; with neither, and no deposit
@@ -19,6 +22,7 @@
   `deposit-addresses.json`), the answer is empty without touching Hyperliquid's info API. Any error there
   falls back to the full read. The full read also asks less: prices only when a position is open, no
   activation-fee lookup, the cashflows read once, and the contract checks not repeated for PAPER.
+- **Deposit addresses are always recorded.** A deposit address that cannot be written to the skill's record is not handed out; an address on record is never read as `not_used`. `knownAccount` is true only with cashflow history or a deposit filed. A short's `closeOut` size is negative.
 
 ## 2.0.0
 

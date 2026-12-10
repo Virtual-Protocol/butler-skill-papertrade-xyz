@@ -738,8 +738,9 @@ def _issued(owner, address):
             book = book if isinstance(book, dict) else {}
             book[owner] = {"address": address, "at": time.time()}
             _write_private(DEPOSITS_FILE, book)
-    except OSError:
-        pass
+    except OSError as e:
+        raise Refused(f"cannot record the deposit address this wallet was given ({e}); nothing is deposited "
+                      "until it can be recorded") from None
 
 
 def _deposit_issued(owner):

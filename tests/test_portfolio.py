@@ -96,7 +96,7 @@ class Portfolio(unittest.TestCase):
                                        "key", "size", "title", "valueUsd"])
         self.assertEqual(row["fairPrice"], 100000.0)
         self.assertEqual(row["fairSource"], "mid")
-        self.assertEqual(row["closePrice"], 99999.0)
+        self.assertEqual(row["closePrice"], 100000.0)
         self.assertEqual(row["entryPrice"], 99500.0)
         self.assertAlmostEqual(row["size"], 2000 / 99500, places=6)
         self.assertIsNone(row["expiresAt"])
@@ -105,7 +105,8 @@ class Portfolio(unittest.TestCase):
     def test_a_short_closes_at_the_ask(self):
         self.net.positions[3] = (0, 1000000, 20 * fakes.WAD, 10, int(time.time()), False)
         row = run("--address", OWNER)[1]["closeOut"]["positions"][0]
-        self.assertEqual(row["closePrice"], 100001.0)
+        self.assertEqual(row["closePrice"], 100000.0)
+        self.assertAlmostEqual(row["size"], -200 / 100000, places=6)
 
     def test_precheck_prints_the_same_numbers(self):
         import venue
@@ -126,6 +127,8 @@ class Portfolio(unittest.TestCase):
         pt._http = down
         self.assertNotIn("knownAccount", run("--address", OWNER)[1])
         pt._issued(OWNER, fakes.PROXY)
+        self.assertNotIn("knownAccount", run("--address", OWNER)[1])
+        pt._expect(OWNER, "deposit")
         out = run("--address", OWNER)[1]
         self.assertIs(out["knownAccount"], True)
         self.assertIs(out["ok"], False)
@@ -136,6 +139,18 @@ class Portfolio(unittest.TestCase):
         out = run("--address", OWNER)[1]
         self.assertEqual(out, {"ok": True, "status": "not_used"})
         self.assertEqual(len(self.env.net.calls), 2)
+
+    def test_an_issued_address_is_never_not_used(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
+        pt._issued(OWNER, fakes.PROXY)
+        self.assertEqual(run("--address", OWNER)[1]["status"], "done")
+
+    def test_an_address_that_cannot_be_recorded_is_not_handed_out(self):
+        import os
+        os.makedirs(pt.DEPOSITS_FILE)
+        with self.assertRaises(pt.Refused):
+            pt._issued(OWNER, fakes.PROXY)
 
     def test_bad_address(self):
         out = run("--address", "nope")[1]

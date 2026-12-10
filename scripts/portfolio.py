@@ -95,7 +95,7 @@ def guarded(do):
 
 def _pending(address):
     try:
-        return pt.deposit_state(address)["pendingUsd"]
+        return pt.deposit_state(address, fee=False)["pendingUsd"]
     except pt.Refused:
         return 0.0
 
@@ -109,9 +109,16 @@ def _ever_used(address):
 
 def read(address, what=None):
     def run():
+        try:
+            unused, rows = pt.never_used(address)
+        except Exception:
+            unused, rows = False, None
+        if unused:
+            return None
         held = pt.holdings(address)
         pending = _pending(address)
-        if not held["availableMicro"] and not held["positions"] and not pending and not _ever_used(address):
+        if not held["availableMicro"] and not held["positions"] and not pending and not (
+                bool(rows) if rows is not None else _ever_used(address)):
             return None
         return to_portfolio(address, held, pending)
     whole = guarded(run)

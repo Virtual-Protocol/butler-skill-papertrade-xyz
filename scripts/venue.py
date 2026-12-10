@@ -64,18 +64,29 @@ def _fee(address):
     return 0 if funding.get("coreAccount") or withdrew else pt.ACTIVATION_FEE
 
 
-def _in_transit(address):
-    pending = pt.deposit_state(address)["pendingUsd"]
-    moving = sum(r["amountUsd"] for r in (pt._flow_row(e) for e in pt._cashflow_rows(address))
+def _in_transit(address, rows=None):
+    pending = pt.deposit_state(address, fee=False)["pendingUsd"]
+    rows = pt._cashflow_rows(address) if rows is None else rows
+    moving = sum(r["amountUsd"] for r in (pt._flow_row(e) for e in rows)
                  if r["kind"] != "deposit" and r["status"] not in SETTLED)
     return pending + moving
 
 
+def _unused(address):
+    try:
+        return pt.never_used(address)
+    except Exception:
+        return False, None
+
+
 def precheck(address):
     """`freeUsd` is what would reach the wallet: the free balance less any activation fee."""
+    unused, rows = _unused(address)
+    if unused:
+        return _empty()
     try:
         held = pt.holdings(address)
-        transit = _in_transit(address)
+        transit = _in_transit(address, rows)
         fee = _fee(address) if held["availableMicro"] else 0
     except pt.Refused as e:
         return _unreadable(f"Papertrade could not be read for this wallet: {e}")

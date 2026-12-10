@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **A wallet that never used Papertrade is checked in two requests, not 21.** `venue.py precheck` and
+  `portfolio.py` first read the account's cashflows and its Exchange balance; with neither, and no deposit
+  address handed out by this skill (`account`, `deposit-plan`, `deposit`, `ready`, kept in
+  `deposit-addresses.json`), the answer is empty without touching Hyperliquid's info API. Any error there
+  falls back to the full read. The full read also asks less: prices only when a position is open, no
+  activation-fee lookup, the cashflows read once, and the contract checks not repeated for PAPER.
+
 ## 2.0.0
 
 The skill now follows the venue-skill architecture Ondo Perps, Outcome and Aster use (the dapp

@@ -53,6 +53,7 @@ class FakeNet:
     def __init__(self, balance_usd=100.0, mids=None, funded=True, core=True):
         self.balance = int(balance_usd * WAD)
         self.mids = mids or {"BTC": "100000", "ETH": "3000"}
+        self.books = {}
         self.positions = {}
         self.next_id = 500
         self.expiry = {}
@@ -203,6 +204,13 @@ class FakeNet:
             kind = body["type"]
             if kind == "allMids":
                 return 200, json.dumps(self.mids)
+            if kind == "l2Book":
+                book = self.books.get(body["coin"])
+                if book is None:
+                    mid = float(self.mids[body["coin"]])
+                    book = (mid - 1, mid + 1)
+                return 200, json.dumps({"levels": [[{"px": str(book[0])}] if book[0] else [],
+                                                   [{"px": str(book[1])}] if book[1] else []]})
             if kind == "spotClearinghouseState":
                 return 200, json.dumps({"balances": [{"coin": "USDC", "total": str(self.pending_deposit)}]})
             if kind == "clearinghouseState":
@@ -288,13 +296,14 @@ class Env:
         self.syncs = []
         self.saved = {name: getattr(pt, name) for name in
                       ("HOME", "CONFIG_FILE", "LOCK_FILE", "NONCE_FILE", "PAPER_NONCE_FILE", "INTENTS_FILE",
-                       "FLOWS_FILE", "READY_FILE", "STAKE_OFFERS_FILE", "OLD_KEY_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
+                       "FLOWS_FILE", "DEPOSITS_FILE", "READY_FILE", "STAKE_OFFERS_FILE", "OLD_KEY_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
                        "_vault", "refresh_platforms", "IN_DUTY", "ON_MAIN", "LAND_WAIT_S", "LAND_POLL_S")}
         home = self.tmp.name
         pt.HOME = home
         for name, file in (("CONFIG_FILE", "config-v2.json"), ("LOCK_FILE", ".lock"), ("NONCE_FILE", "nonce.json"),
                            ("PAPER_NONCE_FILE", "paper-nonce.json"), ("INTENTS_FILE", "intents.json"),
-                           ("FLOWS_FILE", "flows.json"), ("READY_FILE", "ready.json"), ("STAKE_OFFERS_FILE", "stake-offers.json"),
+                           ("FLOWS_FILE", "flows.json"), ("DEPOSITS_FILE", "deposit-addresses.json"),
+                           ("READY_FILE", "ready.json"), ("STAKE_OFFERS_FILE", "stake-offers.json"),
                            ("OLD_KEY_FILE", "session-key.json"), ("SIGNER_FILE", "signer.json")):
             setattr(pt, name, os.path.join(home, file))
         pt.SCRATCH_DIR = home

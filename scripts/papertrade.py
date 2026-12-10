@@ -47,6 +47,7 @@ NONCE_FILE = os.path.join(HOME, "nonce.json")
 PAPER_NONCE_FILE = os.path.join(HOME, "paper-nonce.json")
 INTENTS_FILE = os.path.join(HOME, "intents.json")
 FLOWS_FILE = os.path.join(HOME, "flows.json")
+DEPOSITS_FILE = os.path.join(HOME, "deposit-addresses.json")
 READY_FILE = os.path.join(HOME, "ready.json")
 # Where 1.x kept the session key. Read once to move it into the vault; never written again.
 OLD_KEY_FILE = os.path.join(HOME, "session-key.json")
@@ -512,11 +513,14 @@ def config(paper=True, refresh=False):
     """Papertrade's contracts: the pinned ones when the chain still agrees, else read from its app
     and checked the same way. Kept for a day. A failure means Papertrade changed its contracts."""
     cached = None if refresh else _read_json(CONFIG_FILE)
-    if (isinstance(cached, dict) and cached.get("verifiedAt", 0) > time.time() - CONFIG_TTL
-            and (not paper or "paperProblem" in cached)):
+    fresh = isinstance(cached, dict) and cached.get("verifiedAt", 0) > time.time() - CONFIG_TTL
+    if fresh and (not paper or "paperProblem" in cached):
         return cached
     found = PINNED
-    manager = _exchange_checks(found["exchange"])
+    if fresh and cached.get("exchange") == PINNED["exchange"] and cached.get("sessionKeyManager"):
+        manager = cached["sessionKeyManager"]
+    else:
+        manager = _exchange_checks(found["exchange"])
     if manager is None:
         found = _scrape()
         manager = _exchange_checks(found["exchange"])
@@ -707,7 +711,7 @@ def markets(mids=None):
             "intakeControls": state.get("intakeControls") or [], "markets": out}
 
 
-def deposit_state(owner):
+def deposit_state(owner, fee=True):
     """The wallet's deposit address, the USDC already waiting there uncredited (it counts toward the
     next sweep), and whether its HyperCore account still needs opening."""
     status, text = _http(API + "/funding/deposits/check", {"user": owner})
@@ -720,9 +724,45 @@ def deposit_state(owner):
     spot = sum(float(b.get("total") or 0) for b in _hl_info("spotClearinghouseState", proxy).get("balances", [])
                if b.get("coin") == "USDC")
     perp = float(_hl_info("clearinghouseState", proxy).get("withdrawable") or 0)
-    opened = _hl_info("userRole", proxy).get("role") not in (None, "missing")
-    return {"depositAddress": proxy.lower(), "pendingUsd": round(spot + perp, 6),
-            "activationFeeUsd": 0 if opened else ACTIVATION_FEE}
+    out = {"depositAddress": proxy.lower(), "pendingUsd": round(spot + perp, 6)}
+    if fee:
+        opened = _hl_info("userRole", proxy).get("role") not in (None, "missing")
+        out["activationFeeUsd"] = 0 if opened else ACTIVATION_FEE
+    return out
+
+
+def _issued(owner, address):
+    try:
+        with _Locked():
+            book = _read_json(DEPOSITS_FILE)
+            book = book if isinstance(book, dict) else {}
+            book[owner] = {"address": address, "at": time.time()}
+            _write_private(DEPOSITS_FILE, book)
+    except OSError as e:
+        raise Refused(f"cannot record the deposit address this wallet was given ({e}); nothing is deposited "
+                      "until it can be recorded") from None
+
+
+def _deposit_issued(owner):
+    if owner in (_read_json(DEPOSITS_FILE) or {}):
+        return True
+    flows = (_read_json(FLOWS_FILE) or {}).get(owner) or {}
+    return bool((flows.get("expect") or {}).get("deposit"))
+
+
+def never_used(owner):
+    if _deposit_issued(owner):
+        return False, None
+    rows = api_get(f"/query/accounts/{owner}/cashflows?limit=75").get("items")
+    if not isinstance(rows, list):
+        raise Refused("Papertrade's cashflows answer has no items")
+    if rows:
+        return False, rows
+    cached = _read_json(CONFIG_FILE)
+    exchange = (cached.get("exchange") if isinstance(cached, dict) else None) or PINNED["exchange"]
+    if _uint(exchange, "balances(address)", _arg(owner)):
+        return False, rows
+    return True, rows
 
 
 def holdings(owner, cfg=None, mk=None, mids=None):
@@ -731,11 +771,12 @@ def holdings(owner, cfg=None, mk=None, mids=None):
     the open positions priced at Hyperliquid's mid. Public reads only: no key, no vault."""
     cfg = cfg or config(paper=False)
     ex = cfg["exchange"]
-    mids = _mids() if mids is None else mids
-    mk = mk or {m["id"]: m for m in markets(mids)["markets"]}
     balance = _uint(ex, "balances(address)", _arg(owner))
     ids_hex = _words(eth_call(ex, _sel("getUserOpenPositionIds(address)") + _arg(owner)))
     ids = [int(w, 16) for w in ids_hex[2:2 + int(ids_hex[1], 16)]] if len(ids_hex) > 1 else []
+    if ids:
+        mids = _mids() if mids is None else mids
+        mk = mk or {m["id"]: m for m in markets(mids)["markets"]}
     positions = []
     for pid in ids:
         w = _words(eth_call(ex, _sel("positions(uint256)") + "%064x" % pid))
@@ -813,6 +854,7 @@ def account(owner):
     mk = {m["id"]: m for m in markets(mids)["markets"]}
     held = holdings(owner, cfg, mk, mids)
     deposit = deposit_state(owner)
+    _issued(owner, deposit["depositAddress"])
     funding = api_get(f"/query/accounts/{owner}/funding")
     try:
         flows = [_flow_row(e) for e in _cashflow_rows(owner)]
@@ -1798,6 +1840,7 @@ def deposit_plan(owner, amount=None, target=None):
     amount = None if amount is None else float(_positive(amount, "--amount"))
     target = None if target is None else float(_positive(target, "--target"))
     d = deposit_state(owner)
+    _issued(owner, d["depositAddress"])
     pending, fee = d["pendingUsd"], d["activationFeeUsd"]
     missing = max(0.0, SWEEP_MIN - pending)
     least = max(BOT_MIN_DEPOSIT, math.ceil(missing + fee + BRIDGE_BUFFER - 1e-9))

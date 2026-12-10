@@ -29,9 +29,12 @@ ROWS_MAX = 200
 # The Butler kills a venue command at 120 s; what is not done by then is done on the next run.
 BUDGET = 90
 CASH_TITLE = "USDC to this wallet's Hyperliquid account"
+CASH_WAITS = "cash comes out once every position is closed"
 DUST_TITLE = "Papertrade balance under its 10 USDC withdrawal minimum"
 # A withdrawal in any other state may still be on its way, so it counts as in transit.
 SETTLED = ("settled", "failed")
+CLOSE_TOLERANCE = 0.10
+CLOSE_ABS_USD = 1.0
 
 
 def _cents(x):
@@ -64,35 +67,97 @@ def _fee(address):
     return 0 if funding.get("coreAccount") or withdrew else pt.ACTIVATION_FEE
 
 
-def _in_transit(address):
-    pending = pt.deposit_state(address)["pendingUsd"]
-    moving = sum(r["amountUsd"] for r in (pt._flow_row(e) for e in pt._cashflow_rows(address))
-                 if r["kind"] != "deposit" and r["status"] not in SETTLED)
-    return pending + moving
-
-
-def precheck(address):
-    """`freeUsd` is what would reach the wallet: the free balance less any activation fee."""
+def _unused(address):
     try:
-        held = pt.holdings(address)
-        transit = _in_transit(address)
-        fee = _fee(address) if held["availableMicro"] else 0
-    except pt.Refused as e:
-        return _unreadable(f"Papertrade could not be read for this wallet: {e}")
+        return pt.never_used(address)
+    except Exception:
+        return False, None
+
+
+def _two_sided(coin):
+    try:
+        status, text = pt._http(pt.HL_INFO, {"type": "l2Book", "coin": coin})
+        levels = json.loads(text)["levels"] if status == 200 else None
+        return bool(levels[0]) and bool(levels[1])
+    except (pt.Refused, ValueError, KeyError, TypeError, IndexError):
+        return False
+
+
+def close_verdict(side, size, fair, close):
+    """Whether closing the whole position is acceptable: what the expected fill costs against fair value
+    is at most 10% of the position's fair value, or at most $1. Returns (closable, kept reason or None)."""
+    if close is None:
+        return False, "no_counterparty"
+    if not fair or fair <= 0:
+        return False, "price_too_far"
+    over = max((fair - close) if side == "long" else (close - fair), 0.0) * size
+    if over <= max(CLOSE_TOLERANCE * fair * size, CLOSE_ABS_USD):
+        return True, None
+    return False, "price_too_far"
+
+
+def position_rows(held):
+    books = {}
+    rows = []
+    for p in held["positions"]:
+        coin = p["market"]
+        if coin not in books:
+            books[coin] = _two_sided(coin)
+        entry = p.get("entryPrice") or None
+        units = (p["positionUsd"] / entry) if entry else None
+        size = None if units is None else (units if p["side"] == "long" else -units)
+        fair = p.get("markPrice")
+        close = fair if books[coin] else None
+        closable, reason = close_verdict(p["side"], units, fair, close) if units else (False, "price_too_far")
+        rows.append({"key": str(p["id"])[:120], "title": _title(p)[:200], "valueUsd": _worth(p), "size": size,
+                     "fairPrice": fair, "fairSource": "mid" if fair else None, "closePrice": close,
+                     "entryPrice": entry, "expiresAt": None, "closable": closable, "reason": reason, "raw": p})
+    return rows
+
+
+def close_out(address):
+    """The one reading both `portfolio` and `precheck` print. Raises pt.Refused when Papertrade cannot be
+    read; None when the wallet never used it. `freeUsd` is Papertrade's own cash that would reach the
+    wallet, less any activation fee; money still moving is `inTransitUsd`."""
+    unused, rows = _unused(address)
+    if unused:
+        return None
+    held = pt.holdings(address)
+    pending = pt.deposit_state(address, fee=False)["pendingUsd"]
+    rows = pt._cashflow_rows(address) if rows is None else rows
+    moving = sum(r["amountUsd"] for r in (pt._flow_row(e) for e in rows)
+                 if r["kind"] != "deposit" and r["status"] not in SETTLED)
+    fee = _fee(address) if held["availableMicro"] else 0
     if len(held["positions"]) > ROWS_MAX:
-        return _unreadable("too many positions to list")
+        raise pt.Refused("too many positions to list")
     free = max(held["availableMicro"] - fee * pt.USDC, 0) / pt.USDC
-    out = {"venue": VENUE, "readable": True, "reason": None, "freeUsd": free if free >= pt.MIN_WITHDRAW else 0,
-           "inTransitUsd": _cents(transit), "orders": [],
-           "positions": [{"key": p["id"], "title": _title(p), "valueUsd": _worth(p), "closable": True}
-                         for p in held["positions"]]}
+    shown = position_rows(held)
     kept = []
-    # Under Papertrade's withdrawal minimum it cannot come out; it is shown, and never holds a delete up.
     if 0.01 <= held["availableUsd"] and free < pt.MIN_WITHDRAW:
         kept.append({"key": "dust", "title": DUST_TITLE, "valueUsd": _cents(held["availableUsd"])})
     kept += _paper_rows(address)
-    if kept:
-        out["held"] = kept
+    return {"freeUsd": free if free >= pt.MIN_WITHDRAW else 0, "inTransitUsd": _cents(pending + moving),
+            "positions": [{k: v for k, v in r.items() if k not in ("reason", "raw")} for r in shown],
+            "orders": [], "held": kept, "holdUntil": None, "_held": held, "_pending": pending, "_rows": rows}
+
+
+def public(view):
+    return {k: v for k, v in view.items() if not k.startswith("_")}
+
+
+def precheck(address):
+    try:
+        view = close_out(address)
+    except pt.Refused as e:
+        return _unreadable(f"Papertrade could not be read for this wallet: {e}")
+    if view is None:
+        return _empty()
+    out = {"venue": VENUE, "readable": True, "reason": None, "freeUsd": view["freeUsd"],
+           "inTransitUsd": view["inTransitUsd"], "orders": view["orders"],
+           "positions": [{"key": p["key"], "title": p["title"], "valueUsd": p["valueUsd"],
+                          "closable": p["closable"]} for p in view["positions"]]}
+    if view["held"]:
+        out["held"] = view["held"]
     return out
 
 
@@ -116,6 +181,13 @@ def _paper_rows(address):
     return rows
 
 
+def _cash_waits(out, address):
+    free = pt.holdings(address)["availableUsd"]
+    if free >= 0.01:
+        out["pending"].append({"key": "cash", "title": CASH_WAITS, "valueUsd": _cents(free), "approvalId": None})
+    return out
+
+
 def withdraw(address, everything, now=time.time):
     mode = "all" if everything else "cash"
     out = {"venue": VENUE, "mode": mode, "moved": [], "pending": [], "kept": []}
@@ -128,9 +200,12 @@ def withdraw(address, everything, now=time.time):
         return out
 
     open_ids = []
-    for p in held["positions"]:
+    for row in position_rows(held):
+        p = row["raw"]
         if not everything:
             out["kept"].append({"key": p["id"], "title": _title(p), "valueUsd": _worth(p), "reason": "position_kept"})
+        elif not row["closable"]:
+            out["kept"].append({"key": p["id"], "title": _title(p), "valueUsd": _worth(p), "reason": row["reason"]})
         else:
             open_ids.append(p)
     for batch in [open_ids[i:i + pt.CLOSE_MAX_IDS] for i in range(0, len(open_ids), pt.CLOSE_MAX_IDS)]:
@@ -151,9 +226,8 @@ def withdraw(address, everything, now=time.time):
         else:
             out["pending"] += [{"key": p["id"], "title": f"closing {_title(p)} (in Papertrade's queue)",
                                 "valueUsd": _worth(p), "approvalId": None} for p in batch]
-    if out["pending"]:
-        # A close still queued returns its margin later; the next run withdraws it.
-        return out
+    if everything and (out["pending"] or any(k["reason"] != "position_kept" for k in out["kept"])):
+        return _cash_waits(out, address)
 
     held = pt.holdings(address)
     fee = _fee(address)

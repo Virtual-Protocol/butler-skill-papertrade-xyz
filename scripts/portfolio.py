@@ -19,6 +19,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import papertrade as pt  # noqa: E402
+import venue  # noqa: E402
 
 LIMIT = 50
 BOUND = 1e15
@@ -93,44 +94,33 @@ def guarded(do):
         pt._http = real
 
 
-def _pending(address):
+def _known_account(address):
     try:
-        return pt.deposit_state(address, fee=False)["pendingUsd"]
-    except pt.Refused:
-        return 0.0
-
-
-def _ever_used(address):
-    try:
-        return bool(pt._cashflow_rows(address))
-    except pt.Refused:
-        return True
+        return bool(pt._deposit_issued(address))
+    except Exception:
+        return False
 
 
 def read(address, what=None):
     def run():
-        try:
-            unused, rows = pt.never_used(address)
-        except Exception:
-            unused, rows = False, None
-        if unused:
+        view = venue.close_out(address)
+        if view is None:
             return None
-        held = pt.holdings(address)
-        pending = _pending(address)
-        if not held["availableMicro"] and not held["positions"] and not pending and not (
-                bool(rows) if rows is not None else _ever_used(address)):
+        held, pending = view["_held"], view["_pending"]
+        if not held["availableMicro"] and not held["positions"] and not pending and not view["_rows"]:
             return None
-        return to_portfolio(address, held, pending)
-    whole = guarded(run)
-    if whole is None:
+        return to_portfolio(address, held, pending), venue.public(view)
+    got = guarded(run)
+    if got is None:
         return {"ok": True, "status": "not_used"}
+    whole, close_out = got
     if what == "balances":
         data = {"valueUsd": whole["valueUsd"], "availableUsd": whole["availableUsd"]}
     elif what is not None:
         data = {what: whole[what]}
     else:
         data = whole
-    return {"ok": True, "status": "done", "data": data}
+    return {"ok": True, "status": "done", "data": data, "closeOut": close_out}
 
 
 def _args(argv):
@@ -152,6 +142,7 @@ def _args(argv):
 
 
 def main(argv):
+    address = None
     try:
         what, address = _args(argv)
         out = read(address, what)
@@ -160,6 +151,8 @@ def main(argv):
     except Exception as e:
         out = {"ok": False, "status": "error", "data": None,
                "error": {"code": "UNEXPECTED", "message": f"{type(e).__name__}: {e}"[:200]}}
+    if out["status"] == "error" and address and _known_account(address):
+        out["knownAccount"] = True
     print(json.dumps(out))
     return 0
 

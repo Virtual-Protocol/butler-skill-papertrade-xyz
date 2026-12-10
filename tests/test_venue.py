@@ -160,6 +160,60 @@ class Venue(unittest.TestCase):
         self.assertEqual(actions, ["closePositions", "withdrawToCore"])
         self.assertEqual(self.net.posted[-1]["signed"]["user"], DUTY)
 
+    def _long(self, pid, margin=10, lev=100):
+        self.net.positions[pid] = (0, 1000000, margin * fakes.WAD, lev, int(time.time()), True)
+
+    def test_close_verdict_boundaries(self):
+        v = venue.close_verdict
+        self.assertEqual(v("long", 1, 100, 90.0), (True, None))
+        self.assertEqual(v("long", 1, 100, 89.9), (False, "price_too_far"))
+        self.assertEqual(v("short", 1, 100, 110.0), (True, None))
+        self.assertEqual(v("short", 1, 100, 110.1), (False, "price_too_far"))
+        self.assertEqual(v("long", 0.01, 100, 0.0), (True, None))
+        self.assertEqual(v("long", 0.011, 100, 0.0), (False, "price_too_far"))
+        self.assertEqual(v("long", 1, 100, 120.0), (True, None))
+        self.assertEqual(v("long", 1, 100, None), (False, "no_counterparty"))
+        self.assertEqual(v("long", 1, None, 99.0), (False, "price_too_far"))
+
+    def test_withdraw_all_keeps_a_position_priced_too_far_and_still_sends_the_cash(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._long(4)
+        self.net.books["BTC"] = (80000.0, 100001.0)
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
+        self.assertEqual([k["reason"] for k in out["kept"]], ["price_too_far"])
+        self.assertEqual(out["moved"], [])
+        self.assertEqual([b["action"] for b in self.net.posted], ["withdrawToCore"])
+
+    def test_withdraw_all_keeps_a_position_with_no_counterparty(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._long(4)
+        self.net.books["BTC"] = (0, 100001.0)
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
+        self.assertEqual(out["kept"][0]["reason"], "no_counterparty")
+        self.assertNotIn("closePositions", [b["action"] for b in self.net.posted])
+
+    def test_withdraw_all_closes_a_position_within_the_dollar_allowance(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self.net.positions[4] = (0, 1000000, 10 * fakes.WAD, 1, int(time.time()), True)
+        self.net.books["BTC"] = (99990.0, 100001.0)
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
+        self.assertEqual([m["key"] for m in out["moved"]], ["4"])
+        self.assertEqual(out["kept"], [])
+
+    def test_withdraw_all_sends_the_cash_once_after_every_close_batch(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        for pid in range(1, 14):
+            self._long(pid, margin=10, lev=2)
+        out = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")[1]
+        actions = [b["action"] for b in self.net.posted]
+        self.assertEqual(actions, ["closePositions", "closePositions", "withdrawToCore"])
+        self.assertEqual(len(out["moved"]), 13)
+        self.assertEqual([p["key"] for p in out["pending"]], ["cash"])
+
     def test_withdraw_cash_keeps_positions(self):
         fakes.register(self.env, DUTY)
         self.net.balance = 20 * fakes.WAD

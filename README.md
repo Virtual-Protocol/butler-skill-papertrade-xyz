@@ -20,6 +20,22 @@ Three things shape how it works:
 - **Butler reads it for the owner.** `scripts/portfolio.py` feeds the app's Platforms tab, and
   `scripts/venue.py` empties a duty wallet's account when the duty is deleted.
 
+## Money in transit
+
+A deposit that has left the wallet is not lost, and it is not yet Papertrade's balance: USDC waiting
+at the wallet's deposit address to be credited, and a withdrawal Papertrade has accepted that has not
+landed in the Hyperliquid account. Both are `inTransitUsd` in the close-out view, so a delete waits
+for them. `scripts/portfolio.py` prints that view as the top-level `closeOut` of a `done` envelope
+and `scripts/venue.py precheck` prints the same numbers from the same function, so the two never
+disagree. `freeUsd` is Papertrade's own cash only, less the activation fee. A wallet that never used
+Papertrade is answered in one or two requests. An error answer carries `knownAccount: true` when this
+skill has handed the wallet a deposit address, so an unreadable account is not taken for an empty one.
+
+`venue.py withdraw --all` closes a position only when the book's price for the whole position is
+within 10% of Papertrade's fair value (Hyperliquid's mid) or at most $1 over it; otherwise the
+position is kept as `price_too_far`, or `no_counterparty` when that side of the book is empty. The
+free USDC is withdrawn once, after every close has finished.
+
 One Butler skill, published by the
 [Butler skill hub](https://github.com/Virtual-Protocol/butler-skills): the hub's
 `skills.json` lists it by name, repo and ref.

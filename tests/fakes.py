@@ -53,6 +53,7 @@ class FakeNet:
     def __init__(self, balance_usd=100.0, mids=None, funded=True, core=True):
         self.balance = int(balance_usd * WAD)
         self.mids = mids or {"BTC": "100000", "ETH": "3000"}
+        self.books = {}
         self.positions = {}
         self.next_id = 500
         self.expiry = {}
@@ -203,6 +204,13 @@ class FakeNet:
             kind = body["type"]
             if kind == "allMids":
                 return 200, json.dumps(self.mids)
+            if kind == "l2Book":
+                book = self.books.get(body["coin"])
+                if book is None:
+                    mid = float(self.mids[body["coin"]])
+                    book = (mid - 1, mid + 1)
+                return 200, json.dumps({"levels": [[{"px": str(book[0])}] if book[0] else [],
+                                                   [{"px": str(book[1])}] if book[1] else []]})
             if kind == "spotClearinghouseState":
                 return 200, json.dumps({"balances": [{"coin": "USDC", "total": str(self.pending_deposit)}]})
             if kind == "clearinghouseState":

@@ -79,6 +79,64 @@ class Portfolio(unittest.TestCase):
         self.assertIs(out["ok"], False)
         self.assertEqual(out["error"]["code"], "VENUE_DOWN")
 
+    def test_close_out_is_top_level_with_the_contract_shape(self):
+        self.net.balance = 80 * fakes.WAD
+        self.net.positions[7] = (0, 995000, 20 * fakes.WAD, 100, int(time.time()), True)
+        self.net.pending_deposit = 4.0
+        out = run("--address", OWNER)[1]
+        self.assertNotIn("closeOut", out["data"])
+        view = out["closeOut"]
+        self.assertEqual(sorted(view), ["freeUsd", "held", "holdUntil", "inTransitUsd", "orders", "positions"])
+        self.assertEqual(view["freeUsd"], 80.0)
+        self.assertEqual(view["inTransitUsd"], 4.0)
+        self.assertEqual(view["orders"], [])
+        self.assertIsNone(view["holdUntil"])
+        row = view["positions"][0]
+        self.assertEqual(sorted(row), ["closable", "closePrice", "entryPrice", "expiresAt", "fairPrice", "fairSource",
+                                       "key", "size", "title", "valueUsd"])
+        self.assertEqual(row["fairPrice"], 100000.0)
+        self.assertEqual(row["fairSource"], "mid")
+        self.assertEqual(row["closePrice"], 99999.0)
+        self.assertEqual(row["entryPrice"], 99500.0)
+        self.assertAlmostEqual(row["size"], 2000 / 99500, places=6)
+        self.assertIsNone(row["expiresAt"])
+        self.assertTrue(row["closable"])
+
+    def test_a_short_closes_at_the_ask(self):
+        self.net.positions[3] = (0, 1000000, 20 * fakes.WAD, 10, int(time.time()), False)
+        row = run("--address", OWNER)[1]["closeOut"]["positions"][0]
+        self.assertEqual(row["closePrice"], 100001.0)
+
+    def test_precheck_prints_the_same_numbers(self):
+        import venue
+        self.net.balance = 80 * fakes.WAD
+        self.net.positions[7] = (0, 995000, 20 * fakes.WAD, 100, int(time.time()), True)
+        self.net.pending_deposit = 4.0
+        view = run("--address", OWNER)[1]["closeOut"]
+        check = venue.precheck(OWNER)
+        self.assertEqual(check["freeUsd"], view["freeUsd"])
+        self.assertEqual(check["inTransitUsd"], view["inTransitUsd"])
+        self.assertEqual(check["orders"], view["orders"])
+        self.assertEqual(check["positions"], [{k: p[k] for k in ("key", "title", "valueUsd", "closable")}
+                                              for p in view["positions"]])
+
+    def test_known_account_on_an_error_only_when_the_skill_knows_one(self):
+        def down(url, body=None, headers=None, timeout=None):
+            raise pt.Refused("cannot reach rpc.hyperliquid.xyz (timed out); nothing is known")
+        pt._http = down
+        self.assertNotIn("knownAccount", run("--address", OWNER)[1])
+        pt._issued(OWNER, fakes.PROXY)
+        out = run("--address", OWNER)[1]
+        self.assertIs(out["knownAccount"], True)
+        self.assertIs(out["ok"], False)
+
+    def test_never_used_wallet_is_two_requests_and_has_no_close_out(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
+        out = run("--address", OWNER)[1]
+        self.assertEqual(out, {"ok": True, "status": "not_used"})
+        self.assertEqual(len(self.env.net.calls), 2)
+
     def test_bad_address(self):
         out = run("--address", "nope")[1]
         self.assertEqual(out["error"]["code"], "BAD_ARGS")

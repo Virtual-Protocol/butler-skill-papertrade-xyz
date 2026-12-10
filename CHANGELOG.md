@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **One close-out view, shared by `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level
+  `closeOut` (`freeUsd`, `inTransitUsd`, `positions` with size, fair price, the book's close price, entry
+  price and `closable`, `orders`, `held`, `holdUntil`) to a `done` answer, and `knownAccount: true` to an
+  error answer when the skill has issued the wallet a deposit address. `venue.py precheck` is a thin wrapper
+  over the same function. A wallet that never used Papertrade is still one or two requests.
+- **`withdraw --all` closes only at a fair price.** A position is closed when the book's price for all of it
+  is within 10% of the mid or at most $1 over it; otherwise it is kept as `price_too_far` or
+  `no_counterparty`. The cash is withdrawn once, after every close.
+
 - **A wallet that never used Papertrade is checked in two requests, not 21.** `venue.py precheck` and
   `portfolio.py` first read the account's cashflows and its Exchange balance; with neither, and no deposit
   address handed out by this skill (`account`, `deposit-plan`, `deposit`, `ready`, kept in

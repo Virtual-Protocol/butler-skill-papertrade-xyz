@@ -155,7 +155,7 @@ reference only when a step names it: every command is in `references/helper.md`,
 
 ### Portfolio
 
-`scripts/portfolio.py` is Butler's Platforms sync, never chat: in chat it is `account`.
+`scripts/portfolio.py` is Butler's Platforms sync and close-out read (`closeOut`, `knownAccount`), never chat: in chat it is `account`.
 
 ### Duty usage
 

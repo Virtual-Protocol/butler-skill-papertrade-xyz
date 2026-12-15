@@ -51,6 +51,20 @@ Hyperliquid book cannot make the fill worse and does not block a close: the clos
 its market at that moment, and as `price_too_far` if the cost against fair value ever exceeds 10% of
 the position's value and $1.
 
+Its answer is the hub's withdraw output: `moved`, `pending` and `kept`, plus `empty` and
+`withdrawalSent` (no `holdUntil`: a perp never turns into cash on a known date). `empty` is true only
+when the account holds no position and no free cash once the run is done: cash sent toward the wallet
+counts as gone, a balance under the 10 USDC minimum stays as a `below_minimum` row and does not count,
+and USDC still waiting at the deposit address to be credited keeps it false. `withdrawalSent` is the USD
+this run sent toward the wallet; under `--idempotency-key` it is everything sent under that key, across
+runs. Under a key (a copy Stop passes `copyexit:<stopId>`), each close is sent under `<key>:close:<n>`
+and each withdrawal under `<key>:withdraw:<n>`, the keys Papertrade's intent record and Butler's signing
+ledger see (Papertrade's intents carry no order label of their own), and `~/.papertrade/withdraw-keys.json`
+remembers them: a run again never closes a position a close under the key is still waiting on (for up to
+2 hours), and never withdraws again until the earlier withdrawal is listed by Papertrade and settled or
+failed, so it only ever sends cash no earlier run sent. A key not matching `^[A-Za-z0-9:_-]{1,96}$` is
+refused and nothing is done. Without a key the run is the same as before.
+
 A withdrawal is never sent twice by mistake: `papertrade.py withdraw` refuses while another withdrawal
 card for the wallet waits under a different key, or Papertrade lists a withdrawal neither settled nor
 failed, and names it. `--another` sends it anyway, once the owner has heard that.

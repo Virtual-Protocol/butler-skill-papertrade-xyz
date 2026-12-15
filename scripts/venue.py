@@ -2,7 +2,7 @@
 """Closing a duty wallet out of Papertrade, for the Butler's teardown (`metadata.butler.venue`).
 
     venue.py precheck --walletid <id> --address 0x... --json
-    venue.py withdraw --walletid <id> --address 0x... (--all|--cash) --json
+    venue.py withdraw --walletid <id> --address 0x... (--all|--cash) --json [--idempotency-key <key>]
 
 `precheck` says what the wallet's Papertrade account still holds and what is moving into or out of it;
 it signs nothing and moves nothing, and writes only its own record of money in transit. `withdraw`
@@ -45,6 +45,9 @@ MOVE_ID = re.compile(r"[^A-Za-z0-9:_.-]")
 STEP_LABELS = {"cancel_orders": "Cancel open orders", "close_positions": "Close positions",
                "withdraw": "Withdraw USDC to this wallet's Hyperliquid account"}
 HELD_REASONS = ("price_too_far", "no_counterparty", "position_kept")
+KEYS_FILE = "withdraw-keys.json"
+KEY_RE = re.compile(r"[A-Za-z0-9:_-]{1,96}")
+CASH_SETTLES = "USDC waits until the withdrawal already on its way settles"
 
 
 def _cents(x):
@@ -358,22 +361,113 @@ def _cash_waits(out, address):
     return out
 
 
-def withdraw(address, everything, now=time.time):
+def _keys_path():
+    return os.path.join(pt.HOME, KEYS_FILE)
+
+
+def _record(address, key, change=None):
+    if not key:
+        return None
+    slot = f"{address}|{key}"
+    got = []
+
+    def put(book):
+        rec = book.get(slot) if isinstance(book.get(slot), dict) else {"closes": [], "withdrawals": []}
+        if change:
+            change(rec)
+        rec["at"] = time.time()
+        book[slot] = rec
+        got.append(json.loads(json.dumps(rec)))
+    pt._keep(_keys_path(), put, time.time(), pt.STATE_KEEP_S)
+    return got[0]
+
+
+def _sent_usd(rec):
+    return round(sum(float(w.get("usd") or 0) for w in (rec or {}).get("withdrawals", []) if w.get("sent")), 6)
+
+
+def _reconcile(address, key):
+    intents = pt._read_json(pt.INTENTS_FILE) or {}
+
+    def mark(rec):
+        for w in rec["withdrawals"]:
+            kept = intents.get(w["key"])
+            if not w.get("sent") and isinstance(kept, dict) and kept.get("owner") == address:
+                w["sent"] = True
+    return _record(address, key, mark)
+
+
+def _closing_ids(rec, now):
+    out = set()
+    for c in (rec or {}).get("closes", []):
+        if not c.get("refused") and now - float(c.get("at") or 0) < OVERDUE_S:
+            out.update(str(i) for i in c.get("ids") or [])
+    return out
+
+
+def _withdrawal_waits(address, rec, now):
+    tries = (rec or {}).get("withdrawals") or []
+    if not tries:
+        return None
+    try:
+        why = pt._withdrawal_open(address, None)
+        if why:
+            return why
+        last = tries[-1]
+        if last.get("sent") and now - float(last.get("at") or 0) < OVERDUE_S:
+            rows = [pt._flow_row(e) for e in pt._cashflow_rows(address)]
+            if not any(r["kind"] != "deposit" and r["atMs"] / 1000 >= float(last["at"]) - pt.LEDGER_SKEW_S
+                       for r in rows):
+                return "the withdrawal sent under this key is not listed by Papertrade yet"
+    except (pt.Refused, KeyError, ValueError, TypeError) as e:
+        return f"Papertrade's withdrawals could not be read ({e})"
+    return None
+
+
+def _arriving(address):
+    try:
+        return pt.deposit_state(address, fee=False)["pendingUsd"] >= pt.SWEEP_MIN
+    except (pt.Refused, KeyError, ValueError, TypeError):
+        return True
+
+
+def _finish(out, address, key, sent_now):
+    rec = _reconcile(address, key) if key else None
+    pending = out["pending"]
+    empty = (all(k["reason"] == "below_minimum" for k in out["kept"]) and all(p.get("_sent") for p in pending)
+             and not _arriving(address))
+    out["pending"] = [{k: v for k, v in p.items() if k != "_sent"} for p in pending]
+    out["empty"] = empty
+    out["withdrawalSent"] = _sent_usd(rec) if key else round(sent_now, 6)
+    return out
+
+
+def withdraw(address, everything, now=time.time, key=None):
+    sent = [0.0]
+    out = _withdraw(address, everything, now, key, sent)
+    return _finish(out, address, key, sent[0])
+
+
+def _withdraw(address, everything, now, key, sent):
     mode = "all" if everything else "cash"
     out = {"venue": VENUE, "mode": mode, "moved": [], "pending": [], "kept": []}
     started = now()
     stamp = int(started)
-    # Teardown runs outside the duty's own session: the wallet still signs as the duty, by itself.
     pt.IN_DUTY = True
+    rec = _reconcile(address, key) if key else None
     held = pt.holdings(address)
     if not held["availableMicro"] and not held["positions"]:
         return out
 
+    closing = _closing_ids(rec, started) if key else set()
     open_ids = []
     for row in position_rows(held):
         p = row["raw"]
         if not everything:
             out["kept"].append({"key": p["id"], "title": _title(p), "valueUsd": _worth(p), "reason": "position_kept"})
+        elif str(p["id"]) in closing:
+            out["pending"].append({"key": p["id"], "title": f"closing {_title(p)} (in Papertrade's queue)",
+                                   "valueUsd": _worth(p), "approvalId": None})
         elif not row["closable"]:
             out["kept"].append({"key": p["id"], "title": _title(p), "valueUsd": _worth(p), "reason": row["reason"]})
         else:
@@ -384,9 +478,26 @@ def withdraw(address, everything, now=time.time):
                                for p in batch]
             continue
         args = {"positions": [{"id": p["id"], "market": p["market"], "side": p["side"]} for p in batch]}
+        ids = [str(p["id"]) for p in batch]
+        if key:
+            tag = []
+
+            def start(r, ids=ids, tag=tag):
+                tag.append(f"{key}:close:{len(r['closes'])}")
+                r["closes"].append({"key": tag[0], "ids": ids, "at": now()})
+            _record(address, key, start)
+            close_key = tag[0]
+        else:
+            close_key = f"teardown-{stamp}-close-{batch[0]['id']}"
         try:
-            row = pt._close_now(address, args, f"teardown-{stamp}-close-{batch[0]['id']}")
+            row = pt._close_now(address, args, close_key)
         except pt.Refused as e:
+            if key and str(e).startswith("Papertrade refused it"):
+                def refused(r, k=close_key):
+                    for c in r["closes"]:
+                        if c["key"] == k:
+                            c["refused"] = True
+                _record(address, key, refused)
             out["kept"] += [{"key": p["id"], "title": f"{_title(p)}: {e}"[:200], "valueUsd": _worth(p),
                              "reason": "close_failed"} for p in batch]
             continue
@@ -409,27 +520,41 @@ def withdraw(address, everything, now=time.time):
                             "reason": "below_minimum"})
         return out
     cash = {"key": "cash", "title": CASH_TITLE, "valueUsd": micro / pt.USDC}
+    if key:
+        why = _withdrawal_waits(address, rec, started)
+        if why:
+            out["pending"].append({"key": "cash", "title": f"{CASH_SETTLES}: {why}"[:200],
+                                   "valueUsd": _cents(held["availableUsd"]), "approvalId": None})
+            return out
+        tag = []
+
+        def begin(r):
+            tag.append(f"{key}:withdraw:{len(r['withdrawals'])}")
+            r["withdrawals"].append({"key": tag[0], "usd": micro / pt.USDC, "at": now(), "sent": False})
+        _record(address, key, begin)
+        wd_key = tag[0]
+    else:
+        wd_key = f"teardown-{stamp}-withdraw"
     try:
         prepared = pt.prepare_wallet(address, "WithdrawToCore", {"amount": micro}, pt.withdraw_reading(fee),
                                      f"Withdraw {pt._usdc_text(micro)} USDC from Papertrade to this wallet's "
-                                     "Hyperliquid account", f"teardown-{stamp}-withdraw")
+                                     "Hyperliquid account", wd_key)
         got = pt._hands_free(address, prepared)
     except pt.Refused as e:
         out["kept"].append({**cash, "title": f"{cash['title']}: {e}"[:200], "reason": "refused"})
         return out
     if not got.get("done"):
-        # The duty's wallet did not sign by itself: nothing left Papertrade.
         out["kept"].append({**cash, "title": f"{cash['title']}: the wallet did not sign by itself", "reason": "refused"})
     else:
-        # Papertrade has taken it; it settles into the wallet's Hyperliquid account within minutes.
-        out["pending"].append({**cash, "approvalId": None})
+        sent[0] += micro / pt.USDC
+        out["pending"].append({**cash, "approvalId": None, "_sent": True})
     return out
 
 
 def _args(argv):
     if not argv or argv[0] not in ("precheck", "withdraw"):
         raise pt.Refused("the command is precheck or withdraw")
-    cmd, address, mode, i = argv[0], None, None, 1
+    cmd, address, mode, key, i = argv[0], None, None, None, 1
     while i < len(argv):
         arg = argv[i]
         if arg == "--address" and i + 1 < len(argv):
@@ -438,12 +563,16 @@ def _args(argv):
             i += 1
         elif arg in ("--all", "--cash") and cmd == "withdraw" and mode is None:
             mode = arg
+        elif arg == "--idempotency-key" and cmd == "withdraw" and key is None and i + 1 < len(argv):
+            key, i = argv[i + 1], i + 1
+            if not KEY_RE.fullmatch(key):
+                raise pt.Refused("--idempotency-key is 1 to 96 letters, digits, `:`, `_` or `-`")
         elif arg != "--json":
             raise pt.Refused(f"unknown argument {arg}")
         i += 1
     # The Butler asks about a duty's Solana wallet too; Papertrade has no account for one.
     if address and re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", address):
-        return cmd, None, mode == "--all"
+        return cmd, None, mode == "--all", key
     if not address or not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
         raise pt.Refused("--address is the wallet's 0x or Solana address")
     if cmd == "withdraw" and mode is None:
@@ -451,18 +580,19 @@ def _args(argv):
     pinned = os.environ.get("BEVO_SIGNER_ADDRESS")
     if cmd == "withdraw" and (not pinned or pinned.lower() != address.lower()):
         raise pt.Refused("withdraw runs only for the wallet the Butler pinned (BEVO_SIGNER_ADDRESS)")
-    return cmd, address.lower(), mode == "--all"
+    return cmd, address.lower(), mode == "--all", key
 
 
 def main(argv):
     cmd = argv[0] if argv else ""
     try:
-        cmd, address, everything = _args(argv)
+        cmd, address, everything, key = _args(argv)
         if address is None:
             out = (_empty() if cmd == "precheck" else
-                   {"venue": VENUE, "mode": "all" if everything else "cash", "moved": [], "pending": [], "kept": []})
+                   {"venue": VENUE, "mode": "all" if everything else "cash", "moved": [], "pending": [], "kept": [],
+                    "empty": True, "withdrawalSent": 0})
         else:
-            out = precheck(address) if cmd == "precheck" else withdraw(address, everything)
+            out = precheck(address) if cmd == "precheck" else withdraw(address, everything, key=key)
     except Exception as e:
         if cmd != "precheck":
             # Not the contract's shape on purpose: the Butler then treats the venue as not emptied.

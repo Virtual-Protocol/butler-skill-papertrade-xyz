@@ -382,6 +382,53 @@ class Deposit(Base):
         self.assertIn(f"--recipient {fakes.PROXY}", out["card"])
         self.assertEqual(out["check"], "bevo-read request t:dep --route trade")
 
+    def _frontmatter_name(self):
+        skill_md = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md")
+        with open(skill_md, encoding="utf-8") as f:
+            line = next(l for l in f if l.startswith("metadata:"))
+        return json.loads(line[len("metadata:"):])["butler"]["portfolio"]["name"]
+
+    def _deposit_argv(self, flag):
+        env = {k: v for k, v in os.environ.items() if k != "BUTLER_TRADE_PURPOSE"}
+        if flag is not None:
+            env["BUTLER_TRADE_PURPOSE"] = flag
+        plan = {"amountUsd": 20.0, "depositAddress": fakes.PROXY}
+        old = os.environ.copy()
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            return pt._deposit_trade(plan, "t:dep")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_purpose_flags_only_when_the_flag_is_one(self):
+        argv = self._deposit_argv("1")
+        self.assertEqual(argv[-4:], ["--purpose", "deposit", "--venue", self._frontmatter_name()])
+        self.assertEqual(argv[-1], "Papertrade")
+
+    def test_command_unchanged_without_the_flag(self):
+        base = self._deposit_argv(None)
+        self.assertEqual(self._deposit_argv("0"), base)
+        self.assertNotIn("--purpose", base)
+        self.assertNotIn("--venue", base)
+
+    def test_card_carries_flags_only_for_deposits(self):
+        old = os.environ.get("BUTLER_TRADE_PURPOSE")
+        os.environ["BUTLER_TRADE_PURPOSE"] = "1"
+        try:
+            code, out = run("deposit", "--amount", "20", "--key", "t:dep2")
+            self.assertEqual(code, 0, out)
+            self.assertIn("--purpose deposit --venue Papertrade", out["card"])
+            code, w = run("withdraw", "--all", "--key", "t:w2")
+            self.assertNotIn("acp trade", w["card"])
+        finally:
+            if old is None:
+                os.environ.pop("BUTLER_TRADE_PURPOSE", None)
+            else:
+                os.environ["BUTLER_TRADE_PURPOSE"] = old
+        self.assertEqual([c for c in self.butler.calls if "--purpose" in c and c[:2] == ["acp", "trade"]], [])
+
 
 class Staking(Base):
     def test_notes_refuse_before_any_card(self):

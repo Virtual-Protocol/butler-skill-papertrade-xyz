@@ -1942,9 +1942,21 @@ def deposit_plan(owner, amount=None, target=None):
     return plan
 
 
+def _venue_name():
+    skill_md = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md")
+    with open(skill_md, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("metadata:"):
+                return json.loads(line[len("metadata:"):])["butler"]["portfolio"]["name"]
+    raise Refused("SKILL.md has no metadata line")
+
+
 def _deposit_trade(plan, key):
-    return ["acp", "trade", "--token-in", "usdc", "--amount-in", f"{plan['amountUsd']:g}", "--token-out", "usdc",
+    argv = ["acp", "trade", "--token-in", "usdc", "--amount-in", f"{plan['amountUsd']:g}", "--token-out", "usdc",
             "--chain-out", "1337", "--recipient", plan["depositAddress"], "--idempotency-key", key]
+    if os.environ.get("BUTLER_TRADE_PURPOSE") == "1":
+        argv += ["--purpose", "deposit", "--venue", _venue_name()]
+    return argv
 
 
 def deposit(owner, amount, target, key):

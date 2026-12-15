@@ -735,9 +735,7 @@ def markets(mids=None):
             "intakeControls": state.get("intakeControls") or [], "markets": out}
 
 
-def deposit_state(owner, fee=True):
-    """The wallet's deposit address, the USDC already waiting there uncredited (it counts toward the
-    next sweep), and whether its HyperCore account still needs opening."""
+def deposit_address(owner):
     status, text = _http(API + "/funding/deposits/check", {"user": owner})
     try:
         proxy = json.loads(text).get("proxy") if status == 200 else None
@@ -745,6 +743,13 @@ def deposit_state(owner, fee=True):
         proxy = None
     if not proxy or not re.fullmatch(r"0x[0-9a-fA-F]{40}", str(proxy)):
         raise Refused(f"Papertrade did not give a deposit address ({status}); nothing to deposit to")
+    return proxy
+
+
+def deposit_state(owner, fee=True):
+    """The wallet's deposit address, the USDC already waiting there uncredited (it counts toward the
+    next sweep), and whether its HyperCore account still needs opening."""
+    proxy = deposit_address(owner)
     spot = sum(float(b.get("total") or 0) for b in _hl_info("spotClearinghouseState", proxy).get("balances", [])
                if b.get("coin") == "USDC")
     perp = float(_hl_info("clearinghouseState", proxy).get("withdrawable") or 0)

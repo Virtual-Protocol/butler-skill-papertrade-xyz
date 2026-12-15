@@ -11,6 +11,10 @@
 - **`empty` and `withdrawalSent`** on every withdraw answer: `empty` once no position, free cash or
   incoming deposit remains (dust under the minimum excepted), `withdrawalSent` the USD sent toward the
   wallet, cumulative under a key.
+- **`depositTo` in the portfolio envelope.** `portfolio.py` puts the wallet's Papertrade deposit address
+  (`[{chainId: 1337, address}]`) at the top of both `done` and `not_used`, so a deposit card can name it
+  before the first deposit. It is best effort: when it cannot be read it is left out, and the read is
+  otherwise unchanged. `papertrade.py` `deposit_address` is the one request it takes.
 
 ## 2.2.0
 

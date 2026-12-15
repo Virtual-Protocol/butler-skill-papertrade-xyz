@@ -106,6 +106,13 @@ def _known_account(address):
         return False
 
 
+def _deposit_to(address):
+    try:
+        return [{"chainId": venue.DEPOSIT_CHAIN, "address": guarded(lambda: pt.deposit_address(address)).lower()}]
+    except Exception:
+        return None
+
+
 def read(address, what=None):
     def run():
         view = venue.close_out(address)
@@ -118,7 +125,11 @@ def read(address, what=None):
         return to_portfolio(address, held), venue.public(view)
     got = guarded(run)
     if got is None:
-        return {"ok": True, "status": "not_used"}
+        out = {"ok": True, "status": "not_used"}
+        deposit_to = _deposit_to(address)
+        if deposit_to:
+            out["depositTo"] = deposit_to
+        return out
     whole, close_out = got
     if what == "balances":
         data = {"valueUsd": whole["valueUsd"], "availableUsd": whole["availableUsd"]}
@@ -126,7 +137,10 @@ def read(address, what=None):
         data = {what: whole[what]}
     else:
         data = whole
-    return {"ok": True, "status": "done", "data": data, "closeOut": close_out}
+    out = {"ok": True, "status": "done", "data": data, "closeOut": close_out}
+    if close_out.get("depositTo"):
+        out["depositTo"] = close_out["depositTo"]
+    return out
 
 
 def _args(argv):

@@ -36,7 +36,9 @@ a delete waits for them, and `depositTo` names the deposit address (chain 1337).
 before the account. `steps` says what `withdraw --all` still has to do: `cancel_orders` (always
 skipped, Papertrade has no resting orders), `close_positions`, `withdraw`. `scripts/portfolio.py`
 prints that view as the top-level `closeOut` of a `done` envelope and `scripts/venue.py precheck`
-prints the same numbers from the same function, so the two never disagree. `freeUsd` is Papertrade's
+prints the same numbers from the same function, so the two never disagree. `portfolio.py` also puts
+`depositTo` at the top of both its `done` and `not_used` envelopes, so a wallet that never deposited
+still names its deposit address; when Papertrade does not give one, it is left out and the read stands. `freeUsd` is Papertrade's
 own cash, the one-time activation fee included (a withdrawal's move carries it as `maxFeeUsd`), so
 `freeUsd` plus the positions is the account's value; a balance that cannot clear the 10 USDC minimum
 after the fee is a `held` dust row. A wallet that never used

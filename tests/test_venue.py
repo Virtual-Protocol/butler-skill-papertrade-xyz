@@ -362,41 +362,6 @@ class Venue(unittest.TestCase):
         self.assertEqual(out["withdrawalSent"], 0)
 
 
-    def test_a_handed_out_address_with_usdc_sent_outside_the_skill_is_in_transit(self):
-        self._never_used()
-        pt._hand_out(DUTY, fakes.PROXY)
-        self.net.pending_deposit = 16.0
-        out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
-        self.assertTrue(out["readable"])
-        self.assertEqual(out["inTransitUsd"], 16.0)
-        self.assertFalse(self._withdraw("--all", "--idempotency-key", "copyexit:h1")[1]["empty"])
-
-    def test_a_handed_out_address_with_nothing_sent_is_still_empty(self):
-        self._never_used()
-        pt._hand_out(DUTY, fakes.PROXY)
-        self.assertEqual(run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1], venue._empty())
-        self.assertTrue(self._withdraw("--all")[1]["empty"])
-
-    def test_a_handed_out_address_that_cannot_be_read_is_unreadable(self):
-        self._never_used()
-        pt._hand_out(DUTY, fakes.PROXY)
-        real = self.net.http
-
-        def down(url, body=None, headers=None, timeout=None):
-            if "/funding/deposits/check" in url:
-                return 500, "{}"
-            return real(url, body, headers, timeout)
-        pt._http = down
-        self.assertFalse(run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]["readable"])
-        self.assertFalse(self._withdraw("--all")[1]["empty"])
-
-    def test_no_handed_out_address_keeps_the_fast_path(self):
-        self._never_used()
-        self.net.pending_deposit = 16.0
-        out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
-        self.assertEqual(out, venue._empty())
-
-
 class Transit(unittest.TestCase):
     def setUp(self):
         self.env = fakes.Env(butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))

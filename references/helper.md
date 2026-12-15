@@ -69,7 +69,6 @@ In a duty whose wallet signs by itself, the helper signs and confirms at once, w
 | `~/.papertrade/config-v2.json` | Papertrade's contract addresses, checked on-chain, for a day |
 | `~/.papertrade/pending-*.json` | an action waiting for its card's signature, and once sent, the exact signed request |
 | `~/.papertrade/intents.json` | what each key sent, for `intent --key` and a `confirm` run again |
-| `~/.papertrade/handed-out.json` | each deposit address `portfolio.py` handed out, and when first; it does not make a wallet used, but `precheck` then reads that address for money sent outside the skill instead of answering empty |
 | `~/.papertrade/withdraw-keys.json` | for each `venue.py withdraw --idempotency-key`, the closes and withdrawals sent under it, so a run again never sends them twice; entries unused for 90 days are dropped |
 | `~/.papertrade/nonce.json`, `paper-nonce.json` | the last nonces handed out, so two cards never share one |
 | `~/.papertrade/ready.json`, `flows.json` | a duty's setup steps, and which deposits and withdrawals have refreshed the Platforms tab; entries unused for 90 days are dropped |

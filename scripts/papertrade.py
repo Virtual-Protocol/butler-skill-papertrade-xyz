@@ -735,7 +735,9 @@ def markets(mids=None):
             "intakeControls": state.get("intakeControls") or [], "markets": out}
 
 
-def deposit_address(owner):
+def deposit_state(owner, fee=True):
+    """The wallet's deposit address, the USDC already waiting there uncredited (it counts toward the
+    next sweep), and whether its HyperCore account still needs opening."""
     status, text = _http(API + "/funding/deposits/check", {"user": owner})
     try:
         proxy = json.loads(text).get("proxy") if status == 200 else None
@@ -743,13 +745,6 @@ def deposit_address(owner):
         proxy = None
     if not proxy or not re.fullmatch(r"0x[0-9a-fA-F]{40}", str(proxy)):
         raise Refused(f"Papertrade did not give a deposit address ({status}); nothing to deposit to")
-    return proxy
-
-
-def deposit_state(owner, fee=True):
-    """The wallet's deposit address, the USDC already waiting there uncredited (it counts toward the
-    next sweep), and whether its HyperCore account still needs opening."""
-    proxy = deposit_address(owner)
     spot = sum(float(b.get("total") or 0) for b in _hl_info("spotClearinghouseState", proxy).get("balances", [])
                if b.get("coin") == "USDC")
     perp = float(_hl_info("clearinghouseState", proxy).get("withdrawable") or 0)
@@ -770,26 +765,6 @@ def _issued(owner, address):
     except OSError as e:
         raise Refused(f"cannot record the deposit address this wallet was given ({e}); nothing is deposited "
                       "until it can be recorded") from None
-
-
-def _handed_path():
-    return os.path.join(HOME, "handed-out.json")
-
-
-def _hand_out(owner, address):
-    try:
-        with _Locked():
-            book = _read_json(_handed_path())
-            book = book if isinstance(book, dict) else {}
-            if not isinstance(book.get(owner), dict):
-                book[owner] = {"address": address, "at": time.time()}
-                _write_private(_handed_path(), book)
-    except OSError as e:
-        raise Refused(f"cannot record the deposit address handed out for this wallet ({e})") from None
-
-
-def _handed_out(owner):
-    return isinstance((_read_json(_handed_path()) or {}).get(owner), dict)
 
 
 def _deposit_issued(owner):

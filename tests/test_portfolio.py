@@ -75,8 +75,7 @@ class Portfolio(unittest.TestCase):
     def test_never_used_wallet_is_not_used(self):
         self.env.close()
         self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
-        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used",
-                                                      "depositTo": [{"chainId": 1337, "address": fakes.PROXY}]})
+        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
 
     def test_emptied_wallet_reads_zero_not_unused(self):
         self.net.balance = 0
@@ -158,67 +157,8 @@ class Portfolio(unittest.TestCase):
         self.env.close()
         self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
         out = run("--address", OWNER)[1]
-        self.assertEqual(out["status"], "not_used")
-        self.assertNotIn("closeOut", out)
-        urls = [u for u, _ in self.env.net.calls]
-        self.assertEqual(len(urls), 3)
-        self.assertIn("/funding/deposits/check", urls[2])
-
-    def _deposit_check_down(self):
-        real = self.env.net.http
-
-        def down(url, body=None, headers=None, timeout=None):
-            if "/funding/deposits/check" in url:
-                return 500, "{}"
-            return real(url, body, headers, timeout)
-        pt._http = down
-
-    def test_not_used_without_a_deposit_address_is_unchanged(self):
-        self.env.close()
-        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
-        self._deposit_check_down()
-        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
-
-    def test_not_used_survives_any_deposit_address_failure(self):
-        self.env.close()
-        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
-        real = self.env.net.http
-
-        def boom(url, body=None, headers=None, timeout=None):
-            if "/funding/deposits/check" in url:
-                raise RuntimeError("socket closed")
-            return real(url, body, headers, timeout)
-        pt._http = boom
-        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
-
-    def test_a_handed_out_address_is_recorded_and_stays_not_used(self):
-        self.env.close()
-        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
-        self.assertEqual(run("--address", OWNER)[1]["status"], "not_used")
-        self.assertTrue(pt._handed_out(OWNER))
-        self.assertFalse(pt._deposit_issued(OWNER))
-        self.assertEqual(run("--address", OWNER)[1]["status"], "not_used")
-        self.env.net.pending_deposit = 12.0
-        out = run("--address", OWNER)[1]
-        self.assertEqual(out["status"], "done")
-        self.assertEqual(out["closeOut"]["inTransitUsd"], 12.0)
-
-    def test_an_address_that_cannot_be_recorded_is_left_out(self):
-        import os
-        self.env.close()
-        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
-        os.makedirs(pt._handed_path())
-        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
-
-    def test_done_carries_the_deposit_address_at_the_top(self):
-        self.net.balance = 80 * fakes.WAD
-        out = run("--address", OWNER)[1]
-        self.assertEqual(out["status"], "done")
-        self.assertEqual(out["depositTo"], [{"chainId": 1337, "address": fakes.PROXY}])
-        self.assertEqual(out["depositTo"], out["closeOut"]["depositTo"])
-        self.assertEqual(sorted(out), ["closeOut", "data", "depositTo", "ok", "status"])
-        self.assertEqual(sorted(run("balances", "--address", OWNER)[1]),
-                         ["closeOut", "data", "depositTo", "ok", "status"])
+        self.assertEqual(out, {"ok": True, "status": "not_used"})
+        self.assertEqual(len(self.env.net.calls), 2)
 
     def test_an_issued_address_is_never_not_used(self):
         self.env.close()

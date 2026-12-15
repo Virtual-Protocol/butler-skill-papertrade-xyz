@@ -108,7 +108,9 @@ def _known_account(address):
 
 def _deposit_to(address):
     try:
-        return [{"chainId": venue.DEPOSIT_CHAIN, "address": guarded(lambda: pt.deposit_address(address)).lower()}]
+        proxy = guarded(lambda: pt.deposit_address(address)).lower()
+        pt._hand_out(address, proxy)
+        return [{"chainId": venue.DEPOSIT_CHAIN, "address": proxy}]
     except Exception:
         return None
 

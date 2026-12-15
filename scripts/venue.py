@@ -283,9 +283,14 @@ def close_out(address, now=time.time):
     `freeUsd` is Papertrade's own cash, the activation fee included (a withdrawal's move carries it as
     `maxFeeUsd`); money still moving is in `moves` and `inTransitUsd`, counted once."""
     unused, rows = _unused(address)
+    deposit = None
     if unused:
-        return None
-    deposit = pt.deposit_state(address, fee=False)
+        if not pt._handed_out(address):
+            return None
+        deposit = pt.deposit_state(address, fee=False)
+        if deposit["pendingUsd"] < 0.01:
+            return None
+    deposit = deposit or pt.deposit_state(address, fee=False)
     pending = deposit["pendingUsd"]
     rows = pt._cashflow_rows(address) if rows is None else rows
     moving = transit(address, pending, rows, now())

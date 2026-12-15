@@ -772,6 +772,26 @@ def _issued(owner, address):
                       "until it can be recorded") from None
 
 
+def _handed_path():
+    return os.path.join(HOME, "handed-out.json")
+
+
+def _hand_out(owner, address):
+    try:
+        with _Locked():
+            book = _read_json(_handed_path())
+            book = book if isinstance(book, dict) else {}
+            if not isinstance(book.get(owner), dict):
+                book[owner] = {"address": address, "at": time.time()}
+                _write_private(_handed_path(), book)
+    except OSError as e:
+        raise Refused(f"cannot record the deposit address handed out for this wallet ({e})") from None
+
+
+def _handed_out(owner):
+    return isinstance((_read_json(_handed_path()) or {}).get(owner), dict)
+
+
 def _deposit_issued(owner):
     if owner in (_read_json(DEPOSITS_FILE) or {}):
         return True

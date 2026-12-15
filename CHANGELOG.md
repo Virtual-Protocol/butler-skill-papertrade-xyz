@@ -14,7 +14,11 @@
 - **`depositTo` in the portfolio envelope.** `portfolio.py` puts the wallet's Papertrade deposit address
   (`[{chainId: 1337, address}]`) at the top of both `done` and `not_used`, so a deposit card can name it
   before the first deposit. It is best effort: when it cannot be read it is left out, and the read is
-  otherwise unchanged. `papertrade.py` `deposit_address` is the one request it takes.
+  otherwise unchanged. `papertrade.py` `deposit_address` is the one request it takes. The address is
+  recorded in `~/.papertrade/handed-out.json` (left out when it cannot be): a wallet with a handed-out
+  address and no deposit of its own has its deposit address read by `precheck` instead of the empty
+  fast path, so USDC sent there from outside the skill is money in transit, and a failed read is
+  unreadable.
 
 ## 2.2.0
 

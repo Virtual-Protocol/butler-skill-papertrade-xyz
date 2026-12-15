@@ -191,6 +191,25 @@ class Portfolio(unittest.TestCase):
         pt._http = boom
         self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
 
+    def test_a_handed_out_address_is_recorded_and_stays_not_used(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
+        self.assertEqual(run("--address", OWNER)[1]["status"], "not_used")
+        self.assertTrue(pt._handed_out(OWNER))
+        self.assertFalse(pt._deposit_issued(OWNER))
+        self.assertEqual(run("--address", OWNER)[1]["status"], "not_used")
+        self.env.net.pending_deposit = 12.0
+        out = run("--address", OWNER)[1]
+        self.assertEqual(out["status"], "done")
+        self.assertEqual(out["closeOut"]["inTransitUsd"], 12.0)
+
+    def test_an_address_that_cannot_be_recorded_is_left_out(self):
+        import os
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=0, funded=False))
+        os.makedirs(pt._handed_path())
+        self.assertEqual(run("--address", OWNER)[1], {"ok": True, "status": "not_used"})
+
     def test_done_carries_the_deposit_address_at_the_top(self):
         self.net.balance = 80 * fakes.WAD
         out = run("--address", OWNER)[1]

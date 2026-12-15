@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 2.2.0
+
+- **The skill never holds a key.** Butler's vault makes the session key and signs with it (`vault.mjs`
+  `keygen`, `sign`, `dropkey`, which need a Butler whose vault signs: `VAULT_SIGNS`); the helper sees only
+  the key's address and signatures, and checks each signature recovers to that address before anything is
+  sent. The vault refuses a value carrying a key, so 2.1's `setup` and close-out stopped working on a
+  Butler whose vault signs. A key 2.1 kept in the value is lifted into the vault's own keys under the same
+  address, so a key the wallet already registered keeps working with no new card. A new key drops any key a
+  stopped setup left. The 1.x key file is no longer read.
+- **Every movement listed once in `moves`.** `closeOut` and `precheck` list USDC waiting at the deposit
+  address (10 USDC or more) as an `in` move with one id from pending to credited, and each withdrawal as an
+  `out` move to `hyperliquid-spot` with `maxFeeUsd`; a finished move stays listed 30 minutes, and a credit
+  first seen already done is listed delivered. `inTransitUsd` is the sum of the moves not yet delivered.
+  `depositTo` names the deposit address on chain 1337. The money is read before the account.
+- **`steps`** in `closeOut` and `precheck`: `cancel_orders` (always skipped), `close_positions`, `withdraw`.
+- **Under-minimum deposits held.** USDC under 10 at the deposit address is a `held` row, not money in
+  transit, so it no longer blocks a delete forever.
+- **Entry no longer net of the activation fee.** `freeUsd` is Papertrade's own cash, so `freeUsd` plus the
+  positions is the account's value; the fee rides on the withdrawal's move as `maxFeeUsd`. The portfolio's
+  `valueUsd` no longer counts USDC waiting at the deposit address: that is a move now, counted once.
+- **Unreadable when a move cannot be told.** A withdrawal with no final status after 2 hours, or money that
+  left the deposit address and was not credited within 2 hours, makes the venue unreadable, naming the
+  amount and time.
+- **A withdrawal is never sent twice.** `withdraw` refuses while another withdrawal card waits under a
+  different key, or Papertrade lists a withdrawal neither settled nor failed, and names it; `--another`
+  sends it anyway once the owner has heard that.
+- **`openedAt` and `chain`.** Each portfolio position carries `openedAt` (the "Opened" detail stays), and
+  the portfolio carries `chain: "HyperEVM"`.
+
 ## 2.1.0
 
 - **SKILL.md is the index.** The step-by-step detail moved to `references/trade.md`, the failure table to `references/failures.md` and the retry rules to `references/retries.md`; the body keeps every money rule and names each reference by trigger.

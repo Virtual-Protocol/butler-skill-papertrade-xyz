@@ -4,6 +4,7 @@ import os
 import pathlib
 import shutil
 import tempfile
+import time
 import unittest
 
 import fakes
@@ -34,19 +35,53 @@ class Vault(unittest.TestCase):
                 os.environ[k] = v
         self.tmp.cleanup()
 
-    def test_a_new_key_is_kept_under_the_wallet_and_never_printed(self):
-        made = pt._new_session(OWNER)
+    def _items(self):
         with open(os.environ["DEV_SIGNER_VAULT"]) as f:
-            items = json.load(f)
+            return json.load(f)
+
+    def test_a_new_key_is_made_in_the_vault_and_never_leaves_it(self):
+        made = pt._new_session(OWNER)
+        items = self._items()
         self.assertEqual(list(items), [f"papertrade.{OWNER}"])
         item = items[f"papertrade.{OWNER}"]
         self.assertEqual(item["kind"], "venue_credentials")
         self.assertNotIn(OWNER[2:], item["label"])
-        stored = json.loads(item["value"])["session"]
-        self.assertEqual(s.address_of(stored["key"]), made["address"])
+        value = json.loads(item["value"])
+        self.assertEqual(value["session"]["address"], made["address"])
+        self.assertNotIn("key", value["session"])
+        self.assertEqual(list(value["keys"]), [made["address"]])
         pt._SESSIONS.clear()
         self.assertEqual(pt._session(OWNER)["address"], made["address"])
-        self.assertEqual(pt._new_session(OWNER)["address"], made["address"])  # never a second key
+        self.assertEqual(pt._new_session(OWNER)["address"], made["address"])
+        self.assertEqual(list(json.loads(self._items()[f"papertrade.{OWNER}"]["value"])["keys"]), [made["address"]])
+
+    def test_the_vault_signs_papertrades_typed_data(self):
+        made = pt._new_session(OWNER)
+        cfg = {"exchange": fakes.EXCHANGE}
+        message = {"user": OWNER, "positionIds": [3, 4], "nonce": 7, "deadline": int(time.time()) + 60}
+        typed = {"domain": pt._intent_domain(cfg, "Close"), "types": pt._types("Close", pt.TYPES["Close"]),
+                 "primaryType": "Close", "message": pt.wire("Close", message)}
+        digest = pt.intent_digest(cfg, "Close", message)
+        v, r, s_ = pt._session_sign(OWNER, made["address"], typed, digest)
+        self.assertEqual(s.recover(digest, "0x%064x%064x%02x" % (r, s_, v)), made["address"])
+
+    def test_storing_a_key_is_refused(self):
+        with self.assertRaises(pt.Refused):
+            pt._vault("set", OWNER, send=json.dumps({"key": "d0" * 32}))
+        self.assertFalse(os.path.exists(os.environ["DEV_SIGNER_VAULT"]))
+
+    def test_a_key_kept_in_the_value_by_2_1_is_lifted_under_the_same_address(self):
+        key = "ab" * 32
+        address = s.address_of(key)
+        old = {"session": {"key": key, "address": address, "createdAt": 1}}
+        with open(os.environ["DEV_SIGNER_VAULT"], "w") as f:
+            json.dump({f"papertrade.{OWNER}": {"label": "Papertrade session key (trading wallet)",
+                                               "kind": "venue_credentials", "value": json.dumps(old)}}, f)
+        self.assertEqual(pt._session(OWNER)["address"], address)
+        self.assertEqual(pt._new_session(OWNER)["address"], address)
+        value = json.loads(self._items()[f"papertrade.{OWNER}"]["value"])
+        self.assertNotIn("key", value["session"])
+        self.assertEqual(list(value["keys"]), [address])
 
     def test_a_vault_waiting_for_the_phone_is_said(self):
         os.environ["DEV_VAULT_PENDING"] = "1"

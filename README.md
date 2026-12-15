@@ -11,8 +11,9 @@ Three things shape how it works:
 - **Opens and closes are signed by a session key, not the wallet.** Papertrade refuses a
   trade the wallet signs (`403 unauthorized_intent`, measured). The wallet registers the key
   once, and the key cannot withdraw, so a leaked key can lose the Papertrade balance through
-  trades but cannot move it anywhere. It lives in Butler's private vault, one per wallet
-  (`papertrade.<wallet>`), and signs inside the helper.
+  trades but cannot move it anywhere. Butler's private vault makes it and signs with it, one per
+  wallet (`papertrade.<wallet>`); the key never leaves the vault, and the helper sees only its
+  address and signatures.
 - **Nothing happens without a signed card.** An open or close is the skill's own approval card;
   registering the key, withdrawing and staking are Papertrade's own EIP-712 signatures from the
   wallet. In a duty whose wallet signs by itself, the duty signs them at once. `confirm` checks the
@@ -22,12 +23,23 @@ Three things shape how it works:
 
 ## Money in transit
 
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit (Base USDC to the wallet's Papertrade deposit address on Hyperliquid's ledger) | `acp trade --chain-out 1337 --recipient <deposit address>`, filed by `papertrade.py deposit` as a card the owner approves, or sent by `papertrade.py ready` (`scripts/papertrade.py` `_deposit_trade`); a duty's own run sends it through `ready` every tick until the account holds enough | a few minutes to bridge and be credited; Papertrade credits only once 10 USDC has arrived in all | `venue.py` `transit` reads the USDC at the deposit address (`deposit_state`): 10 USDC or more is one `in` move, kept under one id in `~/.papertrade/transit.json` until a new `Deposit` row in Papertrade's cashflows credits it (`deliveredAt` = that row's time, listed 30 more minutes). Under 10 USDC is a `held` row, never in transit. A credit first seen already done is listed delivered for 30 minutes. Money that left the deposit address and is not credited within 2 hours makes the venue unreadable |
+| Withdrawal (Papertrade balance to the wallet's own Hyperliquid account) | `papertrade.py withdraw` files a `WithdrawToCore` signature, `confirm` posts it to Papertrade; in a duty the wallet signs by itself (`bevo-wallet sign-typed-data --auto-execute`), and `venue.py withdraw` does the same at teardown | within minutes of Papertrade accepting it | one `out` move per withdrawal in Papertrade's cashflows (id from its `txHash`, `usd` what the wallet receives, `maxFeeUsd` the fee, `venue: hyperliquid-spot`) until it reads `settled`; then `deliveredAt` (when first seen settled), listed 30 more minutes. `failed` puts the money back in the balance and is no move. No final status within 2 hours makes the venue unreadable, naming the amount and time |
+
 A deposit that has left the wallet is not lost, and it is not yet Papertrade's balance: USDC waiting
 at the wallet's deposit address to be credited, and a withdrawal Papertrade has accepted that has not
-landed in the Hyperliquid account. Both are `inTransitUsd` in the close-out view, so a delete waits
-for them. `scripts/portfolio.py` prints that view as the top-level `closeOut` of a `done` envelope
-and `scripts/venue.py precheck` prints the same numbers from the same function, so the two never
-disagree. `freeUsd` is Papertrade's own cash only, less the activation fee. A wallet that never used
+landed in the Hyperliquid account. Each is one entry in `moves`, counted once: never also in `freeUsd`,
+a position or the portfolio's `valueUsd`. `inTransitUsd` is the sum of the moves not yet delivered, so
+a delete waits for them, and `depositTo` names the deposit address (chain 1337). The money is read
+before the account. `steps` says what `withdraw --all` still has to do: `cancel_orders` (always
+skipped, Papertrade has no resting orders), `close_positions`, `withdraw`. `scripts/portfolio.py`
+prints that view as the top-level `closeOut` of a `done` envelope and `scripts/venue.py precheck`
+prints the same numbers from the same function, so the two never disagree. `freeUsd` is Papertrade's
+own cash, the one-time activation fee included (a withdrawal's move carries it as `maxFeeUsd`), so
+`freeUsd` plus the positions is the account's value; a balance that cannot clear the 10 USDC minimum
+after the fee is a `held` dust row. A wallet that never used
 Papertrade is answered in one or two requests. An error answer carries `knownAccount: true` when this
 skill has seen the wallet's cashflow history or filed a deposit for it, so an unreadable account is not taken for an empty one.
 
@@ -38,6 +50,10 @@ Hyperliquid book cannot make the fill worse and does not block a close: the clos
 (`fairPrice`). A position is kept as `no_counterparty` only when Hyperliquid has no two-sided quote for
 its market at that moment, and as `price_too_far` if the cost against fair value ever exceeds 10% of
 the position's value and $1.
+
+A withdrawal is never sent twice by mistake: `papertrade.py withdraw` refuses while another withdrawal
+card for the wallet waits under a different key, or Papertrade lists a withdrawal neither settled nor
+failed, and names it. `--another` sends it anyway, once the owner has heard that.
 
 One Butler skill, published by the
 [Butler skill hub](https://github.com/Virtual-Protocol/butler-skills): the hub's

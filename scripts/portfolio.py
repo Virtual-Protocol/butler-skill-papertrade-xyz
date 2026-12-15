@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """What one wallet holds at Papertrade, as the Butler's `portfolio/v1`. Read-only: it never signs,
-never reads the vault, and writes nothing but a contract-address cache in its own HOME.
+never reads the vault, and writes nothing but a contract-address cache and its record of money in
+transit in its own HOME.
 
     portfolio.py [positions|orders|balances] [--walletid <id>] --address 0x...
 
-Papertrade keeps every account on-chain, so this reads the Exchange contract on HyperEVM, prices
-open positions at Hyperliquid's mid, and adds USDC still waiting at the wallet's deposit address
-to be credited. A wallet that never deposited and holds nothing is `not_used`.
+Papertrade keeps every account on-chain, so this reads the Exchange contract on HyperEVM and prices
+open positions at Hyperliquid's mid. USDC still waiting at the wallet's deposit address to be
+credited is a move in `closeOut`, never part of `valueUsd`, so it is counted once. A wallet that
+never deposited and holds nothing is `not_used`.
 """
 import datetime
 import json
@@ -22,6 +24,7 @@ import papertrade as pt  # noqa: E402
 import venue  # noqa: E402
 
 LIMIT = 50
+CHAIN = "HyperEVM"
 BOUND = 1e15
 TIMEOUT = 6
 
@@ -56,19 +59,20 @@ def _position(p):
             "size": abs(_num(p["positionUsd"]) or 0) / (_num(p.get("entryPrice"), 0) or 1),
             "unit": str(p["market"])[:20], "entryPrice": _num(p.get("entryPrice"), 0),
             "markPrice": _num(p.get("markPrice"), 0), "valueUsd": _num(p.get("positionUsd"), 0), "pnlUsd": pnl,
+            "openedAt": _iso(p.get("openedAt")) if p.get("openedAt") else None,
             "details": [{"label": label, "value": str(value)[:120]} for label, value in details if value]}
 
 
-def to_portfolio(wallet, held, pending_usd, as_of=None):
-    """`valueUsd` is the account's equity: free USDC, each position's margin and its profit or loss
-    before fees (a position never loses more than its margin), and USDC waiting at the deposit
-    address to be credited. A position's own `valueUsd` is its size in dollars, which leverage makes
-    larger than the money behind it, so it is not part of the sum."""
-    equity = held["availableUsd"] + (pending_usd or 0)
+def to_portfolio(wallet, held, as_of=None):
+    """`valueUsd` is the account's equity: free USDC, and each position's margin and its profit or
+    loss before fees (a position never loses more than its margin). A position's own `valueUsd` is
+    its size in dollars, which leverage makes larger than the money behind it, so it is not part of
+    the sum."""
+    equity = held["availableUsd"]
     for p in held["positions"]:
         equity += max(0.0, p["marginUsd"] + (p.get("pnlUsdBeforeFees") or 0))
     return {"wallet": wallet, "asOf": as_of or _iso(time.time()), "currency": "USD",
-            "valueUsd": round(max(equity, 0), 6), "availableUsd": held["availableUsd"],
+            "valueUsd": round(max(equity, 0), 6), "availableUsd": held["availableUsd"], "chain": CHAIN,
             "positions": [_position(p) for p in held["positions"][:LIMIT]], "orders": None}
 
 
@@ -111,7 +115,7 @@ def read(address, what=None):
         if not held["availableMicro"] and not held["positions"] and not pending and not view["_rows"] \
                 and not pt._deposit_issued(address):
             return None
-        return to_portfolio(address, held, pending), venue.public(view)
+        return to_portfolio(address, held), venue.public(view)
     got = guarded(run)
     if got is None:
         return {"ok": True, "status": "not_used"}

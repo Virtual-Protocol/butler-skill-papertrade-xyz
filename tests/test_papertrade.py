@@ -85,21 +85,34 @@ class Account(Base):
         self.assertEqual(code, 1)
         self.assertIn("first deposit", out["error"]["message"])
 
-    def test_old_key_file_moves_into_the_vault(self):
+    def test_a_key_the_vault_lifted_keeps_working_with_no_new_card(self):
         key = s.new_key()
-        with open(pt.OLD_KEY_FILE, "w") as f:
-            json.dump({"owner": OWNER, "address": s.address_of(key), "privateKey": key, "nextNonce": "256"}, f)
-        self.net.expiry[(OWNER, s.address_of(key))] = int(time.time()) + 5 * 86400
+        address = s.address_of(key)
+        self.env.vault[OWNER] = {"address": address, "createdAt": 1}
+        self.env.keys[OWNER] = {address: key}
+        self.net.expiry[(OWNER, address)] = int(time.time()) + 5 * 86400
         self.assertEqual(run("status")[1]["action"], "ready")
-        self.assertEqual(self.env.vault[OWNER]["key"], key)
-        self.assertTrue(os.path.exists(pt.OLD_KEY_FILE))  # duties filed under 1.x still sign from it
+        self.assertEqual(run("status")[1]["key"], address)
+        self.assertTrue(run("setup", "--key", "t:setup")[1]["alreadySetUp"])
+        _, prepared = run("open", "--market", "BTC", "--side", "long", "--margin", "20", "--leverage", "100",
+                          "--key", "t:open")
+        code, out = run("confirm", "--key", "t:open", "--signature", approve(prepared))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.net.positions), 1)
+        self.assertFalse([c for c in self.env.vault_calls if c[0] in ("keygen", "dropkey")])
+        self.assertEqual(self.env.vault[OWNER]["address"], address)
 
-    def test_old_key_file_of_another_wallet_is_ignored(self):
-        key = s.new_key()
-        with open(pt.OLD_KEY_FILE, "w") as f:
-            json.dump({"owner": "0x" + "11" * 20, "address": s.address_of(key), "privateKey": key}, f)
+    def test_a_session_whose_key_is_gone_makes_one_new_key_and_drops_leftovers(self):
+        left = s.new_key()
+        self.env.vault[OWNER] = {"address": "0x" + "22" * 20, "createdAt": 1}
+        self.env.keys[OWNER] = {s.address_of(left): left}
         self.assertEqual(run("status")[1]["action"], "setup")
-        self.assertNotIn(OWNER, self.env.vault)
+        code, prepared = run("setup", "--key", "t:setup")
+        self.assertEqual(code, 0, prepared)
+        made = self.env.vault[OWNER]["address"]
+        self.assertEqual(list(self.env.keys[OWNER]), [made])
+        self.assertEqual([c[0] for c in self.env.vault_calls].count("keygen"), 1)
+        self.assertNotIn("key", self.env.vault[OWNER])
 
 
 class Setup(Base):
@@ -328,6 +341,34 @@ class Withdraw(Base):
         code, out = run("withdraw", "--all", "--key", "t:w")
         self.assertEqual(code, 1)
         self.assertIn("Nothing can be withdrawn yet", out["error"]["message"])
+
+
+    def test_a_waiting_withdrawal_card_refuses_a_second_until_another(self):
+        code, first = run("withdraw", "--amount", "20", "--key", "t:w1")
+        self.assertEqual(code, 0, first)
+        code, out = run("withdraw", "--amount", "15", "--key", "t:w2")
+        self.assertEqual(code, 1)
+        self.assertIn("t:w1", out["error"]["message"])
+        self.assertIn("--another", out["error"]["message"])
+        code, again = run("withdraw", "--amount", "15", "--key", "t:w2", "--another")
+        self.assertEqual(code, 0, again)
+        self.assertEqual(again["amountUsd"], 15.0)
+
+    def test_a_withdrawal_not_yet_settled_refuses_a_second_until_another(self):
+        _, prepared = run("withdraw", "--amount", "20", "--key", "t:w1")
+        code, out = run("confirm", "--key", "t:w1", "--signature", approve(prepared))
+        self.assertEqual(code, 0, out)
+        code, out = run("withdraw", "--amount", "10", "--key", "t:w2")
+        self.assertEqual(code, 1)
+        self.assertIn("withdrawal of 20 USDC", out["error"]["message"])
+        self.net.flows[0]["withdrawalStatus"] = "settled"
+        self.assertEqual(run("withdraw", "--amount", "10", "--key", "t:w3")[0], 0)
+
+    def test_another_sends_past_an_unsettled_one(self):
+        _, prepared = run("withdraw", "--amount", "20", "--key", "t:w1")
+        run("confirm", "--key", "t:w1", "--signature", approve(prepared))
+        code, out = run("withdraw", "--amount", "10", "--key", "t:w2", "--another")
+        self.assertEqual(code, 0, out)
 
 
 class Deposit(Base):

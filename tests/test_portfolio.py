@@ -36,7 +36,8 @@ class Portfolio(unittest.TestCase):
         self.assertEqual(out["status"], "done")
         data = out["data"]
         self.assertEqual(data["currency"], "USD")
-        self.assertAlmostEqual(data["valueUsd"], 80 + 20 + 10.05 + 4, places=2)
+        self.assertAlmostEqual(data["valueUsd"], 80 + 20 + 10.05, places=2)
+        self.assertEqual(data["chain"], "HyperEVM")
         self.assertEqual(data["availableUsd"], 80.0)
         self.assertIsNone(data["orders"])
         row = data["positions"][0]
@@ -46,7 +47,23 @@ class Portfolio(unittest.TestCase):
         self.assertEqual(row["valueUsd"], 2000.0)
         self.assertEqual(row["pnlUsd"], 10.05)
         self.assertIn({"label": "Leverage", "value": "100x"}, row["details"])
+        self.assertRegex(row["openedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertIn({"label": "Opened", "value": row["openedAt"]}, row["details"])
         self.assertRegex(data["asOf"], r"Z$")
+
+    def test_value_is_the_close_out_cash_plus_its_positions(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=30, core=False))
+        self.net = self.env.net
+        self.net.positions[7] = (0, 995000, 20 * fakes.WAD, 100, int(time.time()), True)
+        self.net.positions[8] = (1, 30300, 10 * fakes.WAD, 50, int(time.time()), False)
+        self.net.pending_deposit = 25.0
+        out = run("--address", OWNER)[1]
+        view = out["closeOut"]
+        self.assertEqual(view["freeUsd"], 30.0)
+        self.assertAlmostEqual(out["data"]["valueUsd"], view["freeUsd"] + sum(p["valueUsd"] for p in view["positions"]),
+                               places=2)
+        self.assertEqual(view["inTransitUsd"], 25.0)
 
     def test_a_wiped_position_counts_no_less_than_zero(self):
         self.net.balance = 0
@@ -82,13 +99,17 @@ class Portfolio(unittest.TestCase):
     def test_close_out_is_top_level_with_the_contract_shape(self):
         self.net.balance = 80 * fakes.WAD
         self.net.positions[7] = (0, 995000, 20 * fakes.WAD, 100, int(time.time()), True)
-        self.net.pending_deposit = 4.0
+        self.net.pending_deposit = 12.0
         out = run("--address", OWNER)[1]
         self.assertNotIn("closeOut", out["data"])
         view = out["closeOut"]
-        self.assertEqual(sorted(view), ["freeUsd", "held", "holdUntil", "inTransitUsd", "orders", "positions"])
+        self.assertEqual(sorted(view), ["depositTo", "freeUsd", "held", "holdUntil", "inTransitUsd", "moves", "orders",
+                                        "positions", "steps"])
         self.assertEqual(view["freeUsd"], 80.0)
-        self.assertEqual(view["inTransitUsd"], 4.0)
+        self.assertEqual(view["inTransitUsd"], 12.0)
+        self.assertEqual(view["depositTo"], [{"chainId": 1337, "address": fakes.PROXY}])
+        self.assertEqual([(m["dir"], m["usd"]) for m in view["moves"]], [("in", 12.0)])
+        self.assertAlmostEqual(out["data"]["valueUsd"], 80 + 20 + 10.05, places=2)
         self.assertEqual(view["orders"], [])
         self.assertIsNone(view["holdUntil"])
         row = view["positions"][0]
@@ -112,12 +133,11 @@ class Portfolio(unittest.TestCase):
         import venue
         self.net.balance = 80 * fakes.WAD
         self.net.positions[7] = (0, 995000, 20 * fakes.WAD, 100, int(time.time()), True)
-        self.net.pending_deposit = 4.0
+        self.net.pending_deposit = 14.0
         view = run("--address", OWNER)[1]["closeOut"]
         check = venue.precheck(OWNER)
-        self.assertEqual(check["freeUsd"], view["freeUsd"])
-        self.assertEqual(check["inTransitUsd"], view["inTransitUsd"])
-        self.assertEqual(check["orders"], view["orders"])
+        for field in ("freeUsd", "inTransitUsd", "orders", "steps", "moves", "depositTo"):
+            self.assertEqual(check[field], view[field], field)
         self.assertEqual(check["positions"], [{k: p[k] for k in ("key", "title", "valueUsd", "closable")}
                                               for p in view["positions"]])
 

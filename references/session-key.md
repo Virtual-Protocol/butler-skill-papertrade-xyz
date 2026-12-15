@@ -7,14 +7,18 @@ signature, through an approval card.
 
 ## Where it lives
 
-In Butler's private vault, as the venue credential `papertrade.<wallet>`: one key per wallet, the
-owner's main wallet and each duty's own wallet apart. `vault.mjs` beside the helper is the only
-thing that reads or writes it, and the helper signs inside its own process. No command prints it,
-and nothing ever writes it to a file. Never try to read it, by any path.
+Inside Butler's private vault, under the venue credential `papertrade.<wallet>`: one key per wallet,
+the owner's main wallet and each duty's own wallet apart. The vault makes the key and signs with it;
+the key never leaves the vault. The helper asks it through `vault.mjs` for a new key (`keygen`), for
+a signature over Papertrade's typed data (`sign`), and to drop a key a stopped setup left (`dropkey`),
+and sees only the key's address and signatures. It checks every signature recovers to that address
+before anything is sent. No command prints the key and nothing writes it to a file.
 
-A key 1.x kept in `~/.papertrade/session-key.json` is moved into the vault the first time a chat
-reads the account, so a key already registered keeps working with no new card. The old file is
-left where it was: a duty filed under 1.x runs its own copy of the old helper, which signs from it.
+A key 2.1 kept in the credential's value (`session.key`) is moved into the vault's own keys by the
+vault itself, under the same address, the first time it is read. The session's `address` stays, so a
+key the wallet already registered keeps working with no new card. A key 1.x kept in
+`~/.papertrade/session-key.json` is no longer read: a wallet that never ran 2.x registers a new key
+with one `setup` card. Duties filed under 1.x run their own copy of the old helper.
 
 ## What `sessionKey.action` means
 
@@ -33,7 +37,8 @@ Registering the same key again resets its 30 days, with the expiry moving forwar
 interrupted. **There is never a reason to make a second key:**
 - each registered key counts against a limit (`sessionKeyLimit`);
 - an old key cannot be cancelled from here, so it stays able to trade until it expires;
-- `setup` reuses the key the vault holds; it makes one only when there is none.
+- `setup` reuses the key the vault holds; it makes one only when there is none, and then drops any
+  other key a stopped setup left in the vault.
 
 ## Why renewal is a day early
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.3.0
+
+- **Withdraw takes an idempotency key** (hub standard #144). `venue.py withdraw --idempotency-key <key>`
+  (`^[A-Za-z0-9:_-]{1,96}$`, anything else refused) sends each close under `<key>:close:<n>` and each
+  withdrawal under `<key>:withdraw:<n>`, and a run again under the same key never sends a close or a
+  withdrawal twice (`~/.papertrade/withdraw-keys.json`). Without a key, unchanged.
+- **`empty` and `withdrawalSent`** on every withdraw answer: `empty` once no position, free cash or
+  incoming deposit remains (dust under the minimum excepted), `withdrawalSent` the USD sent toward the
+  wallet, cumulative under a key.
+
 ## 2.2.0
 
 - **The skill never holds a key.** Butler's vault makes the session key and signs with it (`vault.mjs`

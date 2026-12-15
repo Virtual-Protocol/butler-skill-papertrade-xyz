@@ -94,4 +94,6 @@ Butler empties the duty's Papertrade account (`scripts/venue.py`): it closes eve
 session key, then the duty's wallet withdraws the free USDC to its own Hyperliquid account, the only
 place Papertrade pays out to. Butler's sweep of the freed wallet then moves it to the owner's wallet
 with no card, within a minute: the money comes all the way home. Under Papertrade's 10 USDC minimum,
-the rest stays and is listed. PAPER the duty minted stays in its wallet and is listed too.
+the rest stays and is listed. PAPER the duty minted stays in its wallet and is listed too. Each answer
+says `empty` (nothing left to empty) and `withdrawalSent` (USD sent toward the wallet); under a
+copy Stop's `--idempotency-key`, a run again never sends a close or a withdrawal twice.

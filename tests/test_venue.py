@@ -245,6 +245,123 @@ class Venue(unittest.TestCase):
         self.assertIn("pinned", err)
 
 
+    def _withdraw(self, *extra):
+        return run("withdraw", "--walletid", "w1", "--address", DUTY, *extra, "--json")
+
+    def _queued(self, action):
+        self.net.answer[action] = (201, json.dumps({"intentId": "0x" + "cd" * 32, "action": action, "state": "queued"}))
+
+    def test_withdraw_takes_an_idempotency_key_and_derives_its_labels(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._long(4, margin=10, lev=2)
+        code, out, err = self._withdraw("--all", "--idempotency-key", "copyexit:stop-1")
+        self.assertEqual(code, 0, err)
+        intents = pt._read_json(pt.INTENTS_FILE)
+        self.assertEqual(intents["copyexit:stop-1:close:0"]["action"], "close")
+        self.assertEqual(intents["copyexit:stop-1:withdraw:0"]["action"], "withdrawToCore")
+        signed = [a for a in self.env.butler.calls if a[:2] == ["bevo-wallet", "sign-typed-data"]]
+        self.assertEqual(signed[0][signed[0].index("--idempotency-key") + 1], "copyexit:stop-1:withdraw:0")
+        self.assertTrue(out["empty"])
+        self.assertEqual(out["withdrawalSent"], 40.0)
+
+    def test_withdraw_refuses_a_malformed_idempotency_key(self):
+        self.net.balance = 30 * fakes.WAD
+        for bad in ("copy exit", "a" * 97, "key/1", ""):
+            code, out, err = self._withdraw("--all", "--idempotency-key", bad)
+            self.assertEqual(code, 1)
+            self.assertIsNone(out)
+            self.assertIn("--idempotency-key", err)
+        self.assertEqual(self.net.posted, [])
+
+    def test_withdraw_without_a_key_keeps_its_own_labels(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        out = self._withdraw("--cash")[1]
+        self.assertTrue([k for k in pt._read_json(pt.INTENTS_FILE) if k.startswith("teardown-")])
+        self.assertEqual(out["withdrawalSent"], 30.0)
+        self.assertTrue(out["empty"])
+
+    def test_a_rerun_under_the_same_key_sends_nothing_again(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._long(4, margin=10, lev=2)
+        first = self._withdraw("--all", "--idempotency-key", "copyexit:s2")[1]
+        posted = len(self.net.posted)
+        again = self._withdraw("--all", "--idempotency-key", "copyexit:s2")[1]
+        self.assertEqual(len(self.net.posted), posted)
+        self.assertTrue(again["empty"])
+        self.assertEqual(again["withdrawalSent"], first["withdrawalSent"])
+
+    def test_a_queued_close_is_not_sent_again_under_the_key(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._long(4, margin=10, lev=2)
+        self._queued("closePositions")
+        wait = pt._wait
+        pt._wait = lambda check, wait_s=0: check()
+        self.addCleanup(setattr, pt, "_wait", wait)
+        first = self._withdraw("--all", "--idempotency-key", "copyexit:s3")[1]
+        self.assertFalse(first["empty"])
+        again = self._withdraw("--all", "--idempotency-key", "copyexit:s3")[1]
+        self.assertEqual([b["action"] for b in self.net.posted], ["closePositions"])
+        self.assertEqual(again["pending"][0]["key"], "4")
+        self.assertFalse(again["empty"])
+        self.assertEqual(again["withdrawalSent"], 0)
+
+    def test_a_withdrawal_not_yet_listed_is_not_sent_again_under_the_key(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self._queued("withdrawToCore")
+        first = self._withdraw("--cash", "--idempotency-key", "copyexit:s4")[1]
+        self.assertEqual(first["withdrawalSent"], 30.0)
+        again = self._withdraw("--cash", "--idempotency-key", "copyexit:s4")[1]
+        self.assertEqual([b["action"] for b in self.net.posted], ["withdrawToCore"])
+        self.assertTrue(again["pending"][0]["title"].startswith(venue.CASH_SETTLES))
+        self.assertFalse(again["empty"])
+        self.assertEqual(again["withdrawalSent"], 30.0)
+
+    def test_withdrawal_sent_is_cumulative_under_a_key_and_per_run_without(self):
+        fakes.register(self.env, DUTY)
+        self.net.balance = 30 * fakes.WAD
+        self.assertEqual(self._withdraw("--cash", "--idempotency-key", "copyexit:s5")[1]["withdrawalSent"], 30.0)
+        self.net.flows[0]["withdrawalStatus"] = "settled"
+        self.net.balance = 20 * fakes.WAD
+        out = self._withdraw("--cash", "--idempotency-key", "copyexit:s5")[1]
+        self.assertEqual(out["withdrawalSent"], 50.0)
+        self.assertIn("copyexit:s5:withdraw:1", pt._read_json(pt.INTENTS_FILE))
+        self.net.flows[0]["withdrawalStatus"] = "settled"
+        self.net.balance = 15 * fakes.WAD
+        self.assertEqual(self._withdraw("--cash")[1]["withdrawalSent"], 15.0)
+
+    def test_empty_only_when_nothing_is_left(self):
+        self.net.balance = 0
+        self.assertTrue(self._withdraw("--all")[1]["empty"])
+        self.net.balance = 6 * fakes.WAD
+        self.assertTrue(self._withdraw("--all")[1]["empty"])
+        self.net.balance = 20 * fakes.WAD
+        self._long(5)
+        out = self._withdraw("--cash", "--idempotency-key", "copyexit:s6")[1]
+        self.assertFalse(out["empty"])
+        self.net.positions.clear()
+        self.net.balance = 0
+        self.net.pending_deposit = 12.0
+        self.assertFalse(self._withdraw("--all")[1]["empty"])
+
+    def test_empty_is_false_when_the_wallet_does_not_sign(self):
+        self.env.butler.auto = False
+        self.net.balance = 25 * fakes.WAD
+        out = self._withdraw("--cash", "--idempotency-key", "copyexit:s7")[1]
+        self.assertFalse(out["empty"])
+        self.assertEqual(out["withdrawalSent"], 0)
+
+    def test_a_solana_wallet_is_empty(self):
+        out = run("withdraw", "--walletid", "w1", "--address", "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+                  "--all", "--idempotency-key", "copyexit:s8", "--json")[1]
+        self.assertTrue(out["empty"])
+        self.assertEqual(out["withdrawalSent"], 0)
+
+
 class Transit(unittest.TestCase):
     def setUp(self):
         self.env = fakes.Env(butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))

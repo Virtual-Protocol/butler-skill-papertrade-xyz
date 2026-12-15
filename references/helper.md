@@ -24,7 +24,7 @@ owner. Exit `2`: the command line was wrong.
 | `open ... --key K` | the same checks, then the card for the open |
 | `open-pair --market M --margin N --leverage N [--first long|short] --key K` | a farm cycle: one card for a long and a short of the same size, which `confirm` sends back to back so both take the same price. The first leg refused opens nothing; the second refused leaves the first open and says so (`refused`) |
 | `close (--ids A,B | --market M | --all) --key K` | the card to close up to 12 positions |
-| `withdraw (--amount N | --all) --key K` | the card for a withdrawal to the wallet's own Hyperliquid account. `--all`: everything free, to USDC's last unit, less any activation fee |
+| `withdraw (--amount N | --all) --key K [--another]` | the card for a withdrawal to the wallet's own Hyperliquid account. `--all`: everything free, to USDC's last unit, less any activation fee. Refused while another withdrawal card waits under a different key, or Papertrade lists a withdrawal neither settled nor failed; `--another` sends it anyway, only once the owner has heard that |
 | `staking` | PAPER in the wallet and staked, rewards to claim, the minimum stake, and `stakeNote` / `unstakeNote` / `claimNote` (`references/staking.md`) |
 | `stake` / `unstake (--amount N | --all) --key K`, `claim --key K` | the card for each |
 | `confirm --key K --signature S` | carries out what the card under `K` showed, only with that wallet's signature over it, and sends it to Papertrade once |
@@ -56,7 +56,7 @@ In a duty whose wallet signs by itself, the helper signs and confirms at once, w
 | --- | --- |
 | `scripts/papertrade.py` | the helper: every command above |
 | `scripts/papertrade_sign.py` | keccak, secp256k1 and EIP-712, imported by the helper |
-| `scripts/vault.mjs` | reads and writes the session key in Butler's vault; run by the helper only, it prints nothing |
+| `scripts/vault.mjs` | asks Butler's vault to make the session key, sign with it and drop it, and reads and writes the session's address; run by the helper only, it prints nothing |
 | `scripts/portfolio.py` | Butler's Platforms sync, read-only (`SKILL.md`, Portfolio) |
 | `scripts/venue.py` | Butler's teardown of a duty wallet's Papertrade account (`references/duty.md`) |
 
@@ -64,7 +64,8 @@ In a duty whose wallet signs by itself, the helper signs and confirms at once, w
 
 | File | Holds |
 | --- | --- |
-| the vault, `papertrade.<wallet>` | the session key (`references/session-key.md`) |
+| the vault, `papertrade.<wallet>` | the session key, which never leaves the vault, and its address (`references/session-key.md`) |
+| `~/.papertrade/transit.json` | money moving into or out of each wallet's account, so a deposit keeps one id until credited and a finished move stays listed 30 minutes |
 | `~/.papertrade/config-v2.json` | Papertrade's contract addresses, checked on-chain, for a day |
 | `~/.papertrade/pending-*.json` | an action waiting for its card's signature, and once sent, the exact signed request |
 | `~/.papertrade/intents.json` | what each key sent, for `intent --key` and a `confirm` run again |

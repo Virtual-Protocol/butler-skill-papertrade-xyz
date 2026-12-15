@@ -293,10 +293,12 @@ class Env:
         self.tmp = tempfile.TemporaryDirectory()
         self.net, self.butler = net or FakeNet(), butler or FakeButler()
         self.vault = {}
+        self.keys = {}
+        self.vault_calls = []
         self.syncs = []
         self.saved = {name: getattr(pt, name) for name in
                       ("HOME", "CONFIG_FILE", "LOCK_FILE", "NONCE_FILE", "PAPER_NONCE_FILE", "INTENTS_FILE",
-                       "FLOWS_FILE", "DEPOSITS_FILE", "READY_FILE", "STAKE_OFFERS_FILE", "OLD_KEY_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
+                       "FLOWS_FILE", "DEPOSITS_FILE", "READY_FILE", "STAKE_OFFERS_FILE", "SIGNER_FILE", "SCRATCH_DIR", "_http", "_butler",
                        "_vault", "refresh_platforms", "IN_DUTY", "ON_MAIN", "LAND_WAIT_S", "LAND_POLL_S")}
         home = self.tmp.name
         pt.HOME = home
@@ -304,7 +306,7 @@ class Env:
                            ("PAPER_NONCE_FILE", "paper-nonce.json"), ("INTENTS_FILE", "intents.json"),
                            ("FLOWS_FILE", "flows.json"), ("DEPOSITS_FILE", "deposit-addresses.json"),
                            ("READY_FILE", "ready.json"), ("STAKE_OFFERS_FILE", "stake-offers.json"),
-                           ("OLD_KEY_FILE", "session-key.json"), ("SIGNER_FILE", "signer.json")):
+                           ("SIGNER_FILE", "signer.json")):
             setattr(pt, name, os.path.join(home, file))
         pt.SCRATCH_DIR = home
         pt._http = self.net.http
@@ -320,10 +322,29 @@ class Env:
         pt._LANG.clear()
 
     def fake_vault(self, cmd, owner, *args, send=None):
+        self.vault_calls.append((cmd, owner, args))
+        keys = self.keys.setdefault(owner, {})
+        address = args[args.index("--address") + 1] if "--address" in args else None
         if cmd == "read":
-            return {"ok": True, "session": dict(self.vault.get(owner, {})), "state": "ok" if owner in self.vault else "not_found"}
+            known = owner in self.vault or bool(keys)
+            return {"ok": True, "session": dict(self.vault.get(owner, {})), "state": "ok" if known else "not_found",
+                    "keys": [s.checksum(k) for k in keys]}
+        if cmd == "keygen":
+            key = s.new_key()
+            keys[s.address_of(key)] = key
+            return {"ok": True, "address": s.checksum(s.address_of(key))}
+        if cmd == "sign":
+            if address not in keys:
+                raise pt.Refused("Butler's vault could not be used (vault_not_found: no such key). Nothing was done")
+            typed = json.loads(send)
+            return {"ok": True, "signature": sign_typed(typed, keys[address]), "address": address}
+        if cmd == "dropkey":
+            keys.pop(address, None)
+            return {"ok": True}
         if cmd == "set":
             patch = json.loads(send)
+            if "key" in patch:
+                raise pt.Refused("Butler's vault could not be used (vault_forbidden: a value never carries a key)")
             cur = dict(self.vault.get(owner, {}))
             for k, v in patch.items():
                 if v is None:
@@ -346,6 +367,7 @@ class Env:
 def register(env, owner=OWNER):
     """A session key in the vault, registered at the fake Papertrade for 30 days."""
     key = s.new_key()
-    env.vault[owner] = {"key": key, "address": s.address_of(key), "createdAt": 1}
+    env.vault[owner] = {"address": s.address_of(key), "createdAt": 1}
+    env.keys.setdefault(owner, {})[s.address_of(key)] = key
     env.net.expiry[(owner, s.address_of(key))] = int(time.time()) + 30 * 86400
     return key

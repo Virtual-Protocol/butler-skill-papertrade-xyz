@@ -4,7 +4,8 @@
     venue.py precheck --walletid <id> --address 0x... --json
     venue.py withdraw --walletid <id> --address 0x... (--all|--cash) --json
 
-`precheck` says what the wallet's Papertrade account still holds and changes nothing. `withdraw`
+`precheck` says what the wallet's Papertrade account still holds and what is moving into or out of it;
+it signs nothing and moves nothing, and writes only its own record of money in transit. `withdraw`
 with `--all` closes every position, then sends the free USDC to that same wallet's own Hyperliquid
 account, never anywhere else; `--cash` only sends the free USDC. It is safe to run again: each run
 starts from what Papertrade holds now.
@@ -13,6 +14,7 @@ Papertrade keeps accounts on-chain, so `precheck` reads them with no credential.
 signs with the session key papertrade.py keeps in the vault for the wallet; the withdrawal is signed
 by the duty's wallet itself, hands-free, and only as the one the Butler pinned.
 """
+import datetime
 import json
 import os
 import re
@@ -31,10 +33,18 @@ BUDGET = 90
 CASH_TITLE = "USDC to this wallet's Hyperliquid account"
 CASH_WAITS = "cash comes out once every position is closed"
 DUST_TITLE = "Papertrade balance under its 10 USDC withdrawal minimum"
-# A withdrawal in any other state may still be on its way, so it counts as in transit.
-SETTLED = ("settled", "failed")
+UNDER_MINIMUM_TITLE = "USDC at the deposit address under Papertrade's 10 USDC minimum, waiting for a top-up"
 CLOSE_TOLERANCE = 0.10
 CLOSE_ABS_USD = 1.0
+TRANSIT_FILE = "transit.json"
+DELIVERED_KEEP_S = 1800
+OVERDUE_S = 2 * 3600
+DEPOSIT_CHAIN = 1337
+WITHDRAW_VENUE = "hyperliquid-spot"
+MOVE_ID = re.compile(r"[^A-Za-z0-9:_.-]")
+STEP_LABELS = {"cancel_orders": "Cancel open orders", "close_positions": "Close positions",
+               "withdraw": "Withdraw USDC to this wallet's Hyperliquid account"}
+HELD_REASONS = ("price_too_far", "no_counterparty", "position_kept")
 
 
 def _cents(x):
@@ -115,30 +125,193 @@ def position_rows(held):
     return rows
 
 
-def close_out(address):
+def _iso(secs):
+    return datetime.datetime.fromtimestamp(int(secs), datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _move_id(*parts):
+    return MOVE_ID.sub("-", ":".join(str(p) for p in parts))[:80]
+
+
+def _tx(value):
+    return value if isinstance(value, str) and 0 < len(value) <= 120 else None
+
+
+def _book_path():
+    return os.path.join(pt.HOME, TRANSIT_FILE)
+
+
+def _first_withdrawals(withdrawals):
+    alive = sorted((r for r in withdrawals if r["status"] != "failed"), key=lambda r: r["atMs"])
+    return {pt._flow_id(alive[0])} if alive else set()
+
+
+def transit(address, pending, rows, now):
+    """Every movement into or out of this Papertrade account, read before the account itself: USDC
+    waiting at the deposit address to be swept in, and withdrawals to the wallet's own Hyperliquid
+    account. Kept in a small record under HOME, so a deposit keeps one id from first seen pending
+    until it is credited, and a finished move stays listed for 30 minutes. {moves, held, unreadable}."""
+    flows = [pt._flow_row(e) for e in rows]
+    deposits = sorted((r for r in flows if r["kind"] == "deposit"), key=lambda r: r["atMs"])
+    withdrawals = [r for r in flows if r["kind"] != "deposit"]
+    out = {"moves": [], "held": [], "unreadable": None}
+
+    def change(book):
+        entry = book.get(address) if isinstance(book.get(address), dict) else {}
+        records = [r for r in entry.get("in") or [] if isinstance(r, dict) and r.get("id")]
+        sent = {k: v for k, v in (entry.get("out") or {}).items() if isinstance(v, dict)}
+        used = {r["row"] for r in records if r.get("row")}
+        for rec in sorted((r for r in records if not r.get("deliveredAt")), key=lambda r: r["startedAt"]):
+            row = next((d for d in deposits if pt._flow_id(d) not in used
+                        and d["atMs"] / 1000 >= rec["startedAt"] - pt.LEDGER_SKEW_S), None)
+            if row:
+                used.add(pt._flow_id(row))
+                rec.update(row=pt._flow_id(row), usd=row["amountUsd"],
+                           deliveredAt=max(int(row["atMs"] / 1000), int(rec["startedAt"])))
+        records = [r for r in records if not r.get("deliveredAt") or now - r["deliveredAt"] < DELIVERED_KEEP_S]
+        waiting = [r for r in records if not r.get("deliveredAt")]
+        if pending >= pt.SWEEP_MIN:
+            if waiting:
+                waiting[-1]["usd"] = round(pending, 6)
+            else:
+                records.append({"id": _move_id("dep", address[2:10], int(now)), "usd": round(pending, 6),
+                                "startedAt": int(now)})
+        else:
+            if pending >= 0.01:
+                out["held"].append({"key": "deposit_below_minimum", "title": UNDER_MINIMUM_TITLE,
+                                    "valueUsd": _cents(pending)})
+            for rec in waiting:
+                if now - rec["startedAt"] > OVERDUE_S:
+                    out["unreadable"] = out["unreadable"] or (
+                        f"a Papertrade deposit of {rec['usd']:g} USDC seen at its deposit address at "
+                        f"{pt._utc_date(rec['startedAt'])} left it and has not been credited for over 2 hours")
+        for rec in records:
+            move = {"id": rec["id"], "dir": "in", "usd": round(float(rec["usd"]), 2), "startedAt": _iso(rec["startedAt"])}
+            if rec.get("deliveredAt"):
+                move["deliveredAt"] = _iso(rec["deliveredAt"])
+            if rec.get("tradeId"):
+                move["tradeId"] = str(rec["tradeId"])
+            out["moves"].append(move)
+        for d in deposits:
+            at = int(d["atMs"] / 1000)
+            if pt._flow_id(d) not in used and now - at < DELIVERED_KEEP_S:
+                move = {"id": _move_id("dep", d.get("txHash") or pt._flow_id(d)), "dir": "in",
+                        "usd": round(d["amountUsd"], 2), "startedAt": _iso(at), "deliveredAt": _iso(at)}
+                if _tx(d.get("txHash")):
+                    move["txHash"] = d["txHash"]
+                out["moves"].append(move)
+        first = _first_withdrawals(withdrawals)
+        listed = {}
+        for w in withdrawals:
+            fid = pt._flow_id(w)
+            started = int(w["atMs"] / 1000)
+            if w["status"] == "failed":
+                continue
+            rec = sent.get(fid)
+            if w["status"] == "settled":
+                if rec is None and now - started >= DELIVERED_KEEP_S:
+                    continue
+                rec = rec or {"seen": int(now)}
+                rec.setdefault("deliveredAt", max(int(now), started))
+                if now - rec["deliveredAt"] >= DELIVERED_KEEP_S:
+                    continue
+            else:
+                rec = rec or {"seen": int(now)}
+                if now - started > OVERDUE_S:
+                    out["unreadable"] = out["unreadable"] or (
+                        f"a Papertrade withdrawal of {w['amountUsd']:g} USDC sent {w['at']} has had no final status "
+                        "for over 2 hours")
+            listed[fid] = rec
+            received = w.get("receivedUsd")
+            usd = received if received is not None else w["amountUsd"]
+            fee = max(w["amountUsd"] - received, 0) if received is not None else 0
+            move = {"id": _move_id("wd", w.get("txHash") or fid), "dir": "out", "usd": round(usd, 2),
+                    "startedAt": _iso(started),
+                    "maxFeeUsd": round(fee + (pt.ACTIVATION_FEE if fid in first else 0), 6),
+                    "venue": WITHDRAW_VENUE}
+            if rec.get("deliveredAt"):
+                move["deliveredAt"] = _iso(rec["deliveredAt"])
+            if _tx(w.get("txHash")):
+                move["txHash"] = w["txHash"]
+            out["moves"].append(move)
+        if records or listed:
+            book[address] = {"in": records, "out": listed, "at": now}
+        else:
+            book.pop(address, None)
+
+    with pt._Locked():
+        book = pt._read_json(_book_path())
+        book = book if isinstance(book, dict) else {}
+        change(book)
+        pt._write_private(_book_path(), book)
+    return out
+
+
+def steps(out, moves, reasons):
+    cash = out["freeUsd"]
+    rows = []
+
+    def add(key, state, **extra):
+        rows.append({"key": key, "label": STEP_LABELS[key], "state": state, **extra})
+
+    add("cancel_orders", "skipped", count=0)
+    positions = out["positions"]
+    if positions:
+        extra = {"count": len(positions)}
+        if any(not p["closable"] for p in positions):
+            extra["reason"] = next((r for r in HELD_REASONS if r in reasons), "no_counterparty")
+            extra["holdUntil"] = out["holdUntil"]
+        add("close_positions", "current", **extra)
+    else:
+        add("close_positions", "skipped", count=0)
+    leaving = [m for m in moves if m["dir"] == "out" and not m.get("deliveredAt")]
+    arriving = sum(m["usd"] for m in moves if m["dir"] == "in" and not m.get("deliveredAt"))
+    if leaving:
+        add("withdraw", "current", usd=round(sum(m["usd"] for m in leaving) + cash, 2),
+            since=min(m["startedAt"] for m in leaving))
+    elif cash > 0 or arriving > 0:
+        add("withdraw", "pending" if positions or arriving > 0 else "current", usd=round(cash + arriving, 2))
+    elif any(h["key"] == "dust" for h in out["held"]):
+        add("withdraw", "skipped", usd=0, reason="below_minimum")
+    else:
+        add("withdraw", "skipped", usd=0)
+    return rows
+
+
+def close_out(address, now=time.time):
     """The one reading both `portfolio` and `precheck` print. Raises pt.Refused when Papertrade cannot be
-    read; None when the wallet never used it. `freeUsd` is Papertrade's own cash that would reach the
-    wallet, less any activation fee; money still moving is `inTransitUsd`."""
+    read; None when the wallet never used it. Money moving in or out is read first, then the account.
+    `freeUsd` is Papertrade's own cash, the activation fee included (a withdrawal's move carries it as
+    `maxFeeUsd`); money still moving is in `moves` and `inTransitUsd`, counted once."""
     unused, rows = _unused(address)
     if unused:
         return None
-    held = pt.holdings(address)
-    pending = pt.deposit_state(address, fee=False)["pendingUsd"]
+    deposit = pt.deposit_state(address, fee=False)
+    pending = deposit["pendingUsd"]
     rows = pt._cashflow_rows(address) if rows is None else rows
-    moving = sum(r["amountUsd"] for r in (pt._flow_row(e) for e in rows)
-                 if r["kind"] != "deposit" and r["status"] not in SETTLED)
+    moving = transit(address, pending, rows, now())
+    if moving["unreadable"]:
+        raise pt.Refused(moving["unreadable"])
+    held = pt.holdings(address)
     fee = _fee(address) if held["availableMicro"] else 0
     if len(held["positions"]) > ROWS_MAX:
         raise pt.Refused("too many positions to list")
-    free = max(held["availableMicro"] - fee * pt.USDC, 0) / pt.USDC
+    available = held["availableMicro"] / pt.USDC
     shown = position_rows(held)
     kept = []
-    if 0.01 <= held["availableUsd"] and free < pt.MIN_WITHDRAW:
-        kept.append({"key": "dust", "title": DUST_TITLE, "valueUsd": _cents(held["availableUsd"])})
+    if 0.01 <= available and available - fee < pt.MIN_WITHDRAW:
+        kept.append({"key": "dust", "title": DUST_TITLE, "valueUsd": _cents(available)})
+    kept += moving["held"]
     kept += _paper_rows(address)
-    return {"freeUsd": free if free >= pt.MIN_WITHDRAW else 0, "inTransitUsd": _cents(pending + moving),
-            "positions": [{k: v for k, v in r.items() if k not in ("reason", "raw")} for r in shown],
-            "orders": [], "held": kept, "holdUntil": None, "_held": held, "_pending": pending, "_rows": rows}
+    moves = moving["moves"]
+    out = {"freeUsd": available if available - fee >= pt.MIN_WITHDRAW else 0,
+           "inTransitUsd": round(sum(m["usd"] for m in moves if not m.get("deliveredAt")), 2),
+           "positions": [{k: v for k, v in r.items() if k not in ("reason", "raw")} for r in shown],
+           "orders": [], "held": kept, "holdUntil": None, "moves": moves,
+           "depositTo": [{"chainId": DEPOSIT_CHAIN, "address": deposit["depositAddress"]}],
+           "_held": held, "_pending": pending, "_rows": rows}
+    out["steps"] = steps(out, moves, {r["reason"] for r in shown if r["reason"]})
+    return out
 
 
 def public(view):
@@ -155,7 +328,8 @@ def precheck(address):
     out = {"venue": VENUE, "readable": True, "reason": None, "freeUsd": view["freeUsd"],
            "inTransitUsd": view["inTransitUsd"], "orders": view["orders"],
            "positions": [{"key": p["key"], "title": p["title"], "valueUsd": p["valueUsd"],
-                          "closable": p["closable"]} for p in view["positions"]]}
+                          "closable": p["closable"]} for p in view["positions"]],
+           "steps": view["steps"], "moves": view["moves"], "depositTo": view["depositTo"]}
     if view["held"]:
         out["held"] = view["held"]
     return out

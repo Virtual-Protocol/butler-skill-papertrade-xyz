@@ -1,7 +1,7 @@
 ---
 name: papertrade-xyz
 description: Trade BTC and ETH perpetuals on Papertrade (papertrade.xyz) - fund the account, open a long or a short, close it, withdraw, stake PAPER, and farm it - with a session key Butler keeps in its vault.
-version: 2.1.0
+version: 2.2.0
 metadata: {"butler":{"moneyMoving":true,"keywords":["papertrade","papertrade.xyz","synthetic perps","1000x","high leverage","long btc","short btc","long eth","short eth","papertrade position","close my papertrade","papertrade balance","withdraw from papertrade","deposit to papertrade","stake paper","unstake paper","paper staking","claim paper rewards","my paper","paper balance","how much paper","farm paper","farm on papertrade","papertrade farm","stop farming"],"requires":{"bins":["python3","node","bevo-read","bevo-wallet","acp"]},"venue":{"id":"papertrade","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://papertrade.xyz","name":"Papertrade","chains":["evm"],"icon":"assets/icon.png"},"templates":["papertrade-trade","papertrade-farm"]}}
 ---
 
@@ -90,7 +90,8 @@ Run every command as `python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/papertrade-xyz/s
    `maxWithdrawUsd`, to the wallet's own Hyperliquid account; a first one can owe a one-time 1 USDC fee:
    say so first. Before `stake`, `unstake` or `claim`, read `references/staking.md` and run `staking`.
    A `withdrawNote` or a staking refusal is said word for word and nothing is filed; never offer a
-   smaller amount.
+   smaller amount. A withdrawal refused because an earlier one may still be on its way: tell the owner
+   what it names, and add `--another` only if they then ask for one more.
 
 8. [FIXED] The approval card. Steps 2, 5, 6 and 7 answer `needsApproval: true`: nothing has happened yet.
    Run its `card` line exactly as given and say what the card does; when the owner says they approved,

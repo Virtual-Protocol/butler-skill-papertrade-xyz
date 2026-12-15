@@ -4,8 +4,9 @@
 Stdlib only. The Papertrade account belongs to the wallet in play: the owner's own wallet in a
 chat, a duty's own wallet in that duty. That wallet signs through Butler only for Papertrade's own
 owner steps: registering the session key, a withdrawal, and PAPER staking. Opens and closes are
-signed by the session key, kept in Butler's vault (the venue credential `papertrade.<wallet>`),
-which `vault.mjs` beside this file reads and writes.
+signed by the session key, made and kept in Butler's vault (the venue credential
+`papertrade.<wallet>`), which signs with it through `vault.mjs` beside this file. No key ever
+reaches this process: only its address and its signatures.
 
 Nothing changes at Papertrade on the helper's own say. Every action first prints typed data for the
 wallet to sign: an approval card in a chat, signed at once in a duty whose wallet signs by itself.
@@ -50,7 +51,6 @@ FLOWS_FILE = os.path.join(HOME, "flows.json")
 DEPOSITS_FILE = os.path.join(HOME, "deposit-addresses.json")
 READY_FILE = os.path.join(HOME, "ready.json")
 # Where 1.x kept the session key. Read once to move it into the vault; never written again.
-OLD_KEY_FILE = os.path.join(HOME, "session-key.json")
 VAULT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault.mjs")
 SCRATCH_DIR = "/tmp"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -293,7 +293,7 @@ def refresh_platforms(owner):
 
 VAULT_REFUSALS = {
     "signer_missing": "this butler has no vault to keep the Papertrade session key in; the skill cannot run here",
-    "signer_outdated": "this butler's image keeps no venue credentials in its vault; it must be redeployed before "
+    "signer_outdated": "this butler's image cannot sign with a key kept in its vault; it must be redeployed before "
                        "this skill can run",
 }
 
@@ -325,46 +325,71 @@ def _vault(cmd, owner, *args, send=None):
 
 
 _SESSIONS = {}
+ADDRESS_RE = r"0x[0-9a-f]{40}"
 
 
-def _session(owner, migrate=True):
-    """The session key Butler keeps for this wallet: {key, address, ...}, or {} when there is none.
-
-    A key 1.x kept in ~/.papertrade/session-key.json for this wallet is copied into the vault the first
-    time a chat reads it, so a key the owner already registered keeps working with no new card. The
-    file stays where it is: a duty filed under 1.x runs its own copy of the old helper, which signs
-    from that file."""
+def _session(owner):
+    """The session key Butler's vault keeps for this wallet: {address, createdAt, keys} once there is
+    one, else {keys}. `keys` are the addresses of every key the vault holds for the wallet; `address`
+    is set only when the vault still holds that key. A key an older version kept in the vault value
+    is lifted into the vault's own keys by the vault itself, under the same address, so a key the
+    wallet already registered keeps working with no new card."""
     if owner not in _SESSIONS:
         got = _vault("read", owner)
-        session = dict(got.get("session") if isinstance(got.get("session"), dict) else {})
-        if not session.get("key") and migrate and not IN_DUTY:
-            old = _read_json(OLD_KEY_FILE)
-            raw = str((old or {}).get("privateKey") or "")
-            if (isinstance(old, dict) and str(old.get("owner") or "").lower() == owner
-                    and re.fullmatch(r"[0-9a-f]{64}", raw) and s.address_of(raw) == str(old.get("address")).lower()):
-                session = {"key": raw, "address": s.address_of(raw), "createdAt": int(old.get("createdAt") or 0),
-                           "migrated": int(time.time())}
-                _vault("set", owner, send=json.dumps(session))
-                got = {"state": "ok"}
-        if not session.get("key") and got.get("state") == "pending":
+        session = got.get("session") if isinstance(got.get("session"), dict) else {}
+        keys = [str(k).lower() for k in got.get("keys") or [] if re.fullmatch(ADDRESS_RE, str(k).lower())]
+        address = str(session.get("address") or "").lower()
+        out = {"keys": keys}
+        if address in keys:
+            out.update(address=address, createdAt=session.get("createdAt"))
+        elif got.get("state") == "pending":
             raise Refused(VAULT_PENDING)
-        _SESSIONS[owner] = session
+        _SESSIONS[owner] = out
     return _SESSIONS[owner]
 
 
+def _duty_flag():
+    return ["--duty"] if IN_DUTY and not ON_MAIN else []
+
+
 def _new_session(owner):
-    """A new session key, saved before anything is signed for it. Never while one exists: each one
-    registered counts against Papertrade's limit and cannot be cancelled from here."""
-    if _session(owner).get("key"):
-        return _session(owner)
-    key = s.new_key()
-    session = {"key": key, "address": s.address_of(key), "createdAt": int(time.time())}
-    _vault("set", owner, *(["--duty"] if IN_DUTY and not ON_MAIN else []), send=json.dumps(session))
+    """A new session key, made in the vault and saved before anything is signed for it. Never while
+    one exists: each one registered counts against Papertrade's limit and cannot be cancelled from
+    here. Keys a stopped setup left behind are dropped once the new one is saved."""
+    held = _session(owner)
+    if held.get("address"):
+        return held
+    made = str(_vault("keygen", owner, *_duty_flag()).get("address") or "").lower()
+    if not re.fullmatch(ADDRESS_RE, made):
+        raise Refused("Butler's vault made no session key; nothing was done")
+    _vault("set", owner, *_duty_flag(), send=json.dumps({"address": made, "createdAt": int(time.time()),
+                                                          "migrated": None}))
     _SESSIONS.pop(owner, None)
     stored = _session(owner)
-    if stored.get("address") != session["address"]:
+    if stored.get("address") != made:
         raise Refused("Butler's vault kept a different session key than the one just made; run `setup` again")
-    return stored
+    for old in held.get("keys") or []:
+        if old != made:
+            try:
+                _vault("dropkey", owner, "--address", old)
+            except Refused:
+                pass
+    _SESSIONS.pop(owner, None)
+    return _session(owner)
+
+
+def _session_sign(owner, address, typed, digest):
+    """The vault's signature with the session key at `address`, as (v, r, s), once it recovers to it."""
+    got = _vault("sign", owner, "--address", address, "--typed", send=json.dumps(typed))
+    signature = str(got.get("signature") or "")
+    try:
+        vrs = s.split(signature)
+        signer = s.recover(digest, signature)
+    except ValueError:
+        signer = None
+    if signer != address:
+        raise Refused("the session key's signature did not recover to it; nothing was sent")
+    return vrs
 
 
 # ---- HTTP and chain reads -------------------------------------------------------------
@@ -818,7 +843,7 @@ def key_status(owner, funded=None, cfg=None):
     no key before the first deposit) or `ready`."""
     cfg = cfg or config(paper=False)
     k = _session(owner)
-    expiry = _session_expiry(cfg, owner, k["address"]) if k.get("key") else 0
+    expiry = _session_expiry(cfg, owner, k["address"]) if k.get("address") else 0
     left = expiry - int(time.time())
     if left > 0:
         st = {"key": k["address"], "registered": True, "expiresAt": expiry, "expiresIn": _left(left),
@@ -1401,13 +1426,16 @@ def _session_body(owner, primary, action, extra, cfg=None):
     """One intent signed with the wallet's session key: (body, intentId). Nothing is sent."""
     cfg = cfg or config(paper=False)
     k = _session(owner)
-    if not k.get("key"):
+    if not k.get("address"):
         raise Refused(NEEDS_SETUP)
     if _session_expiry(cfg, owner, k["address"]) <= int(time.time()):
         raise Refused(NEEDS_SETUP)
     message = {"user": owner, **extra, "nonce": _session_nonce(cfg, owner), "deadline": int(time.time()) + INTENT_TTL}
     digest = intent_digest(cfg, primary, message)
-    body = {"action": action, "signed": {**wire(primary, message), **s.sign_vrs(digest, k["key"])}}
+    typed = {"domain": _intent_domain(cfg, primary), "types": _types(primary, TYPES[primary]),
+             "primaryType": primary, "message": wire(primary, message)}
+    v, r, s_ = _session_sign(owner, k["address"], typed, digest)
+    body = {"action": action, "signed": {**wire(primary, message), "v": str(v), "r": "0x%064x" % r, "s": "0x%064x" % s_}}
     return body, intent_id(digest, k["address"])
 
 
@@ -1756,9 +1784,45 @@ def withdraw_reading(fee):
     return build
 
 
-def withdraw(owner, amount, everything, key):
+WITHDRAWAL_FINAL = ("settled", "failed")
+
+
+def _withdrawal_open(owner, key):
+    """Why a withdrawal of this wallet may still be on its way, or None: another withdrawal card filed
+    under a different key that can still be confirmed, or one Papertrade lists as neither settled nor
+    failed."""
+    now = time.time()
+    try:
+        names = sorted(os.listdir(HOME))
+    except OSError:
+        names = []
+    for name in names:
+        if not (name.startswith("pending-") and name.endswith(".json")):
+            continue
+        p = _read_json(os.path.join(HOME, name))
+        if (isinstance(p, dict) and p.get("owner") == owner and p.get("do") == "withdrawToCore"
+                and p.get("key") != key and (int(p.get("deadline") or 0) > now or p.get("body"))):
+            amount = int((p.get("message") or {}).get("amount") or 0)
+            return f"a withdrawal card for {_usdc_text(amount)} USDC is still waiting under the key {p['key']}"
+    for r in (_flow_row(e) for e in _cashflow_rows(owner)):
+        if r["kind"] != "deposit" and r["status"] not in WITHDRAWAL_FINAL:
+            return (f"Papertrade lists a withdrawal of {r['amountUsd']:g} USDC sent {r['at']} as "
+                    f"{r['status'] or 'not final'}, not yet settled")
+    return None
+
+
+def withdraw(owner, amount, everything, key, another=False):
     """`--all` is everything free now, to USDC's last unit, less the one-time activation fee; never
-    rounded to the cent, so no dust stays at Papertrade."""
+    rounded to the cent, so no dust stays at Papertrade. A withdrawal that may still be on its way
+    refuses a second one unless `another` says the owner heard about it and wants one anyway."""
+    if not another:
+        try:
+            why = _withdrawal_open(owner, key)
+        except (Refused, KeyError, ValueError, TypeError) as e:
+            why = f"Papertrade's withdrawals could not be read ({e})"
+        if why:
+            raise Refused(f"{why}. Nothing was prepared: tell the owner, and only if they want another "
+                          "withdrawal anyway, run it again with --another")
     acct = account(owner)
     fee = acct["withdrawActivationFeeUsd"]
     most = int(round(acct["maxWithdrawUsd"] * USDC))
@@ -2389,6 +2453,8 @@ def main(argv):
     wd.add_argument("--amount", help="USDC, at least 10")
     wd.add_argument("--all", action="store_true", help="everything free now, less the one-time activation fee")
     wd.add_argument("--key", required=True)
+    wd.add_argument("--another", action="store_true",
+                    help="send it although an earlier withdrawal may still be on its way; only once the owner knows")
     for name in ("stake", "unstake"):
         st = owned(name)
         st.add_argument("--amount", help="PAPER")
@@ -2452,7 +2518,7 @@ def _run(a, owner):
     if a.cmd == "withdraw":
         if bool(a.amount) == a.all:
             raise Refused("withdraw takes exactly one of --amount <USDC> or --all")
-        return withdraw(owner, a.amount, a.all, a.key)
+        return withdraw(owner, a.amount, a.all, a.key, a.another)
     if a.cmd in ("stake", "unstake", "claim"):
         primary = {"stake": "Stake", "unstake": "Unstake", "claim": "Claim"}[a.cmd]
         return paper_prepare(owner, primary, getattr(a, "amount", None), getattr(a, "all", False), a.key)

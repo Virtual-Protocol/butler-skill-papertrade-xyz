@@ -85,8 +85,8 @@ class Venue(unittest.TestCase):
         self.net.paper["staked"] = 50 * fakes.WAD
         out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
         self.assertTrue(out["readable"])
-        self.assertEqual(out["inTransitUsd"], 18.0)
-        self.assertEqual([h["key"] for h in out["held"]], ["paper-staked"])
+        self.assertEqual(out["inTransitUsd"], 15.0)
+        self.assertEqual([h["key"] for h in out["held"]], ["deposit_below_minimum", "paper-staked"])
         urls = [u for u, _ in self.net.calls]
         self.assertEqual(sum("/cashflows" in u for u in urls), 1)
         self.assertFalse([u for u, b in self.net.calls if b and b.get("type") in ("allMids", "userRole")])
@@ -94,17 +94,18 @@ class Venue(unittest.TestCase):
     def test_precheck_issued_deposit_address_reports_in_transit(self):
         self._never_used()
         pt._issued(DUTY, fakes.PROXY)
-        self.net.pending_deposit = 6.0
+        self.net.pending_deposit = 16.0
         out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
         self.assertTrue(out["readable"])
-        self.assertEqual(out["inTransitUsd"], 6.0)
+        self.assertEqual(out["inTransitUsd"], 16.0)
+        self.assertEqual(out["depositTo"], [{"chainId": 1337, "address": fakes.PROXY}])
 
     def test_precheck_expected_deposit_reports_in_transit(self):
         self._never_used()
         pt._expect(DUTY, "deposit")
-        self.net.pending_deposit = 6.0
+        self.net.pending_deposit = 11.0
         out = run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]
-        self.assertEqual(out["inTransitUsd"], 6.0)
+        self.assertEqual(out["inTransitUsd"], 11.0)
 
     def test_precheck_fast_path_error_reads_in_full(self):
         self._never_used()
@@ -242,6 +243,168 @@ class Venue(unittest.TestCase):
         code, out, err = run("withdraw", "--walletid", "w1", "--address", DUTY, "--all", "--json")
         self.assertEqual(code, 1)
         self.assertIn("pinned", err)
+
+
+class Transit(unittest.TestCase):
+    def setUp(self):
+        self.env = fakes.Env(butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))
+        self.net = self.env.net
+        self.t0 = int(time.time())
+
+    def tearDown(self):
+        self.env.close()
+
+    def view(self, at):
+        return venue.close_out(DUTY, now=lambda: at)
+
+    def credit(self, usd, at, tx):
+        self.net.flows.insert(0, {"kind": "Deposit", "amountRaw": str(int(usd * fakes.WAD)), "timestampMs": at * 1000,
+                                  "txHash": tx})
+        self.net.balance += int(usd * fakes.WAD)
+
+    def withdrawal(self, usd, at, status="submitted", received=None, tx="0xw1"):
+        row = {"kind": "Withdrawal", "amountRaw": str(int(usd * fakes.WAD)), "withdrawalStatus": status,
+               "timestampMs": at * 1000, "txHash": tx}
+        if received is not None:
+            row["recipientAmountRaw"] = str(int(received * fakes.WAD))
+        self.net.flows.insert(0, row)
+        return row
+
+    def test_a_deposit_keeps_its_id_from_pending_to_delivered_then_goes(self):
+        self.net.pending_deposit = 25.0
+        first = self.view(self.t0)
+        [move] = first["moves"]
+        self.assertEqual((move["dir"], move["usd"]), ("in", 25.0))
+        self.assertNotIn("deliveredAt", move)
+        self.assertEqual(first["inTransitUsd"], 25.0)
+        self.net.pending_deposit = 0
+        self.credit(25, self.t0 + 30, "0xdep1")
+        second = self.view(self.t0 + 60)
+        [done] = second["moves"]
+        self.assertEqual(done["id"], move["id"])
+        self.assertEqual(done["deliveredAt"], venue._iso(self.t0 + 30))
+        self.assertEqual(second["inTransitUsd"], 0)
+        self.assertEqual(self.view(self.t0 + 30 + venue.DELIVERED_KEEP_S)["moves"], [])
+
+    def test_a_credit_never_seen_pending_is_listed_delivered_for_30_minutes(self):
+        self.credit(40, self.t0 - 60, "0xdep9")
+        [move] = self.view(self.t0)["moves"]
+        self.assertEqual(move["id"], "dep:0xdep9")
+        self.assertEqual(move["deliveredAt"], move["startedAt"])
+        self.assertEqual(move["txHash"], "0xdep9")
+        self.assertEqual(self.view(self.t0 - 60 + venue.DELIVERED_KEEP_S)["moves"], [])
+
+    def test_a_withdrawal_is_an_out_move_to_hyperliquid_until_settled(self):
+        self.net.balance = 0
+        row = self.withdrawal(30, self.t0 - 120, received=29)
+        view = self.view(self.t0)
+        [move] = view["moves"]
+        self.assertEqual(move["dir"], "out")
+        self.assertEqual(move["usd"], 29.0)
+        self.assertEqual(move["venue"], "hyperliquid-spot")
+        self.assertEqual(move["maxFeeUsd"], 2.0)
+        self.assertEqual(move["txHash"], "0xw1")
+        self.assertNotIn("wallet", move)
+        self.assertEqual(view["inTransitUsd"], 29.0)
+        withdraw = view["steps"][-1]
+        self.assertEqual((withdraw["key"], withdraw["state"], withdraw["usd"]), ("withdraw", "current", 29.0))
+        self.assertEqual(withdraw["since"], move["startedAt"])
+        row["withdrawalStatus"] = "settled"
+        settled = self.view(self.t0 + 600)
+        self.assertEqual(settled["moves"][0]["deliveredAt"], venue._iso(self.t0 + 600))
+        self.assertEqual(settled["inTransitUsd"], 0)
+        self.assertEqual(self.view(self.t0 + 600 + venue.DELIVERED_KEEP_S)["moves"], [])
+
+    def test_a_failed_withdrawal_is_no_move(self):
+        self.withdrawal(30, self.t0 - 120, status="failed")
+        self.assertEqual(self.view(self.t0)["moves"], [])
+
+    def test_in_transit_is_the_undelivered_moves_and_precheck_agrees(self):
+        self.withdrawal(15, self.t0 - 60)
+        self.credit(12, self.t0 - 30, "0xdep2")
+        self.net.pending_deposit = 20.0
+        view = self.view(self.t0)
+        self.assertEqual(view["inTransitUsd"], round(sum(m["usd"] for m in view["moves"] if not m.get("deliveredAt")), 2))
+        self.assertEqual(view["inTransitUsd"], 35.0)
+        check = venue.precheck(DUTY)
+        for field in ("freeUsd", "inTransitUsd", "steps", "moves", "depositTo"):
+            self.assertEqual(check[field], venue.public(self.view(int(time.time())))[field], field)
+
+    def test_under_the_minimum_at_the_deposit_address_is_held(self):
+        self.net.pending_deposit = 7.5
+        view = self.view(self.t0)
+        self.assertEqual(view["moves"], [])
+        self.assertIn({"key": "deposit_below_minimum", "title": venue.UNDER_MINIMUM_TITLE, "valueUsd": 7.5},
+                      view["held"])
+        self.assertEqual(view["inTransitUsd"], 0)
+
+    def test_a_withdrawal_with_no_final_status_after_two_hours_is_unreadable(self):
+        self.withdrawal(42, self.t0 - venue.OVERDUE_S - 60)
+        with self.assertRaises(pt.Refused) as e:
+            self.view(self.t0)
+        self.assertIn("42 USDC", str(e.exception))
+        self.assertIn("2 hours", str(e.exception))
+        os.environ["BEVO_SIGNER_ADDRESS"] = DUTY
+        try:
+            self.assertFalse(run("precheck", "--walletid", "w1", "--address", DUTY, "--json")[1]["readable"])
+        finally:
+            os.environ.pop("BEVO_SIGNER_ADDRESS", None)
+
+    def test_the_transit_is_read_before_the_account(self):
+        urls = []
+        real = self.net.http
+
+        def spy(url, body=None, headers=None, timeout=None):
+            urls.append(body.get("type") if url == pt.HL_INFO else
+                        (body["params"][0]["data"][:10] if url == pt.RPC else url[len(pt.API):].split("?")[0]))
+            return real(url, body, headers, timeout)
+        pt._http = spy
+        self.view(self.t0)
+        balance = pt._sel("balances(address)")
+        first_holding = urls.index(balance)
+        self.assertLess(urls.index("spotClearinghouseState"), first_holding)
+        self.assertLess(max(i for i, u in enumerate(urls) if u and u.endswith("/cashflows")), first_holding)
+
+    def test_steps_are_in_order_and_skipped_with_nothing_to_do(self):
+        self.net.balance = 0
+        view = self.view(self.t0)
+        self.assertEqual([(s_["key"], s_["state"]) for s_ in view["steps"]],
+                         [("cancel_orders", "skipped"), ("close_positions", "skipped"), ("withdraw", "skipped")])
+
+    def test_steps_close_first_then_withdraw(self):
+        self.net.balance = 30 * fakes.WAD
+        self.net.positions[4] = (0, 1000000, 10 * fakes.WAD, 50, int(time.time()), True)
+        view = self.view(self.t0)
+        self.assertEqual([(s_["key"], s_["state"]) for s_ in view["steps"]],
+                         [("cancel_orders", "skipped"), ("close_positions", "current"), ("withdraw", "pending")])
+        self.assertEqual(view["steps"][1]["count"], 1)
+        self.assertEqual(view["steps"][2]["usd"], 30.0)
+
+    def test_dust_is_a_skipped_withdraw_below_the_minimum(self):
+        self.net.balance = 6 * fakes.WAD
+        withdraw = self.view(self.t0)["steps"][-1]
+        self.assertEqual((withdraw["state"], withdraw["reason"]), ("skipped", "below_minimum"))
+
+    def test_free_cash_is_not_net_of_the_activation_fee(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=30, core=False),
+                             butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))
+        self.net = self.env.net
+        self.net.positions[4] = (0, 995000, 10 * fakes.WAD, 50, int(time.time()), True)
+        view = self.view(self.t0)
+        self.assertEqual(view["freeUsd"], 30.0)
+        held = view["_held"]
+        account_value = held["availableUsd"] + sum(max(0, p["marginUsd"] + p["pnlUsdBeforeFees"]) for p in held["positions"])
+        self.assertAlmostEqual(view["freeUsd"] + sum(p["valueUsd"] for p in view["positions"]), account_value, places=2)
+
+    def test_10_usdc_with_the_fee_due_is_dust(self):
+        self.env.close()
+        self.env = fakes.Env(net=fakes.FakeNet(balance_usd=10.5, core=False),
+                             butler=fakes.FakeButler(owner_key=DUTY_KEY, scope="duty"))
+        self.net = self.env.net
+        view = self.view(self.t0)
+        self.assertEqual(view["freeUsd"], 0)
+        self.assertEqual(view["held"][0]["key"], "dust")
 
 
 if __name__ == "__main__":

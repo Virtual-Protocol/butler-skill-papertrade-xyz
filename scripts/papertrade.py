@@ -379,7 +379,6 @@ def _new_session(owner):
 
 
 def _session_sign(owner, address, typed, digest):
-    """The vault's signature with the session key at `address`, as (v, r, s), once it recovers to it."""
     got = _vault("sign", owner, "--address", address, "--typed", send=json.dumps(typed))
     signature = str(got.get("signature") or "")
     try:
@@ -1788,9 +1787,6 @@ WITHDRAWAL_FINAL = ("settled", "failed")
 
 
 def _withdrawal_open(owner, key):
-    """Why a withdrawal of this wallet may still be on its way, or None: another withdrawal card filed
-    under a different key that can still be confirmed, or one Papertrade lists as neither settled nor
-    failed."""
     now = time.time()
     try:
         names = sorted(os.listdir(HOME))

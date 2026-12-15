@@ -147,10 +147,6 @@ def _first_withdrawals(withdrawals):
 
 
 def transit(address, pending, rows, now):
-    """Every movement into or out of this Papertrade account, read before the account itself: USDC
-    waiting at the deposit address to be swept in, and withdrawals to the wallet's own Hyperliquid
-    account. Kept in a small record under HOME, so a deposit keeps one id from first seen pending
-    until it is credited, and a finished move stays listed for 30 minutes. {moves, held, unreadable}."""
     flows = [pt._flow_row(e) for e in rows]
     deposits = sorted((r for r in flows if r["kind"] == "deposit"), key=lambda r: r["atMs"])
     withdrawals = [r for r in flows if r["kind"] != "deposit"]
